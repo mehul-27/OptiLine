@@ -4,6 +4,7 @@ import pytest
 
 from optiline.core.planning import (
     RacingLineOptimisationConfig,
+    build_baseline_path,
     optimise_racing_line,
 )
 
@@ -153,10 +154,107 @@ def test_optimiser_metadata_is_recorded(
     assert metadata.boundary_margin_m == optimisation_config.boundary_margin_m
     assert metadata.max_iterations == optimisation_config.max_iterations
     assert metadata.ftol == optimisation_config.ftol
+    assert metadata.objective == "curvature_energy"
+    assert metadata.objective_evaluation_count > 0
     assert metadata.lap_time_improvement_threshold_s == pytest.approx(
         optimisation_config.lap_time_improvement_threshold_s,
     )
     assert metadata.start_strategy == "centerline_zero"
+
+
+def test_direct_and_geometric_objectives_produce_different_candidates(
+    circle_track,
+    circle_path,
+    planning_limits,
+) -> None:
+    geometric = optimise_racing_line(
+        circle_track,
+        circle_path,
+        planning_limits,
+        RacingLineOptimisationConfig(
+            control_point_count=16,
+            boundary_margin_m=0.5,
+            max_iterations=50,
+            ftol=1e-7,
+            objective="curvature_energy",
+        ),
+    )
+    direct = optimise_racing_line(
+        circle_track,
+        circle_path,
+        planning_limits,
+        RacingLineOptimisationConfig(
+            control_point_count=16,
+            boundary_margin_m=0.5,
+            max_iterations=100,
+            ftol=1e-6,
+            objective="lap_time",
+        ),
+    )
+    assert geometric.candidate_path is not None
+    assert direct.candidate_path is not None
+    assert direct.selected == "racing_line"
+    assert direct.improvement
+    assert direct.candidate_report is not None
+    assert direct.candidate_report.feasible
+    assert direct.candidate_lap_time_s is not None
+    assert direct.candidate_lap_time_s < direct.baseline_lap_time_s
+    assert geometric.candidate_path.control_offsets_m != direct.candidate_path.control_offsets_m
+    assert direct.optimiser_metadata is not None
+    assert direct.optimiser_metadata.objective == "lap_time"
+    assert direct.optimiser_metadata.objective_evaluation_count > 0
+
+
+def test_direct_lap_time_objective_on_oval(
+    oval_track,
+    planning_limits,
+) -> None:
+    path = build_baseline_path(oval_track, sample_count=360)
+    result = optimise_racing_line(
+        oval_track,
+        path,
+        planning_limits,
+        RacingLineOptimisationConfig(
+            control_point_count=12,
+            boundary_margin_m=0.5,
+            max_iterations=200,
+            ftol=1e-6,
+            objective="lap_time",
+        ),
+    )
+    assert result.selected == "racing_line"
+    assert result.improvement
+    assert result.candidate_report is not None
+    assert result.candidate_report.feasible
+    assert result.candidate_lap_time_s is not None
+    assert result.candidate_lap_time_s < result.baseline_lap_time_s
+    assert result.optimiser_metadata is not None
+    assert result.optimiser_metadata.objective == "lap_time"
+    assert result.optimiser_metadata.objective_evaluation_count > 0
+
+
+def test_direct_objective_is_deterministic(
+    circle_track,
+    circle_path,
+    planning_limits,
+) -> None:
+    config = RacingLineOptimisationConfig(
+        control_point_count=8,
+        boundary_margin_m=0.5,
+        max_iterations=100,
+        ftol=1e-6,
+        objective="lap_time",
+    )
+    first = optimise_racing_line(circle_track, circle_path, planning_limits, config)
+    second = optimise_racing_line(circle_track, circle_path, planning_limits, config)
+    assert first.selected == second.selected
+    assert first.improvement == second.improvement
+    assert first.candidate_lap_time_s is not None
+    assert second.candidate_lap_time_s is not None
+    assert first.candidate_lap_time_s == pytest.approx(second.candidate_lap_time_s)
+    assert first.candidate_path is not None
+    assert second.candidate_path is not None
+    assert first.candidate_path.control_offsets_m == second.candidate_path.control_offsets_m
 
 
 def test_improvement_threshold_blocks_small_feasible_gain(

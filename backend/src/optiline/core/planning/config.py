@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 
 from optiline.core.vehicle.dynamic_config import DynamicVehicleConfig
 
 PLANNING_SCHEMA_VERSION = 1
 ILLUSTRATIVE_LATERAL_ACCELERATION_MPS2 = 4.0
+OptimisationObjective = Literal["curvature_energy", "lap_time"]
 
 
 class PlanningLimits(BaseModel):

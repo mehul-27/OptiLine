@@ -10,8 +10,13 @@ import numpy as np
 import scipy
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 from scipy.optimize import minimize
+from shapely.geometry import LineString
 
-from optiline.core.planning.config import PLANNING_SCHEMA_VERSION, PlanningLimits
+from optiline.core.planning.config import (
+    PLANNING_SCHEMA_VERSION,
+    OptimisationObjective,
+    PlanningLimits,
+)
 from optiline.core.planning.contracts import BaselinePath, SpeedProfile
 from optiline.core.planning.feasibility import FeasibilityReport, validate_speed_profile
 from optiline.core.planning.racing_line import (
@@ -27,10 +32,13 @@ from optiline.core.planning.racing_line_validation import (
     validate_racing_line,
 )
 from optiline.core.planning.speed_profile import build_speed_profile
+from optiline.core.track.geometry import as_array
 from optiline.core.track.schema import Track
+from optiline.core.track.validation import normalize_track
 
 _DEFAULT_LAP_TIME_IMPROVEMENT_THRESHOLD_S = 0.01
 _INVALID_OBJECTIVE_PENALTY = 1e12
+_CLEARANCE_PENALTY_WEIGHT = 1_000_000.0
 
 
 class RacingLineOptimisationConfig(BaseModel):
@@ -43,6 +51,7 @@ class RacingLineOptimisationConfig(BaseModel):
     boundary_margin_m: float = Field(default=0.5, gt=0.0, allow_inf_nan=False)
     max_iterations: int = Field(default=200, gt=0)
     ftol: float = Field(default=1e-9, gt=0.0, allow_inf_nan=False)
+    objective: OptimisationObjective = "curvature_energy"
     lap_time_improvement_threshold_s: float = Field(
         default=_DEFAULT_LAP_TIME_IMPROVEMENT_THRESHOLD_S,
         ge=0.0,
@@ -158,6 +167,23 @@ def optimise_racing_line(
             config=config,
         )
 
+    try:
+        normalized_track, _ = normalize_track(track)
+        outer_points = as_array(normalized_track.boundaries.outer.points)
+        inner_points = as_array(normalized_track.boundaries.inner.points)
+        outer_boundary = LineString(np.vstack((outer_points, outer_points[0])))
+        inner_boundary = LineString(np.vstack((inner_points, inner_points[0])))
+    except Exception as exc:
+        return _baseline_result(
+            baseline_path=baseline_path,
+            baseline_profile=baseline_profile,
+            baseline_report=baseline_report,
+            baseline_lap_time_s=baseline_lap_time,
+            failure_reason=f"boundary preparation failed: {exc}",
+            optimiser_metadata=None,
+            config=config,
+        )
+
     unique_count = baseline_path.unique_sample_count
     reference_s = np.asarray(
         [baseline_path.samples[index].s_m for index in range(unique_count)],
@@ -189,7 +215,11 @@ def optimise_racing_line(
         except Exception:
             return np.full(2 * unique_count, -_INVALID_OBJECTIVE_PENALTY)
 
+    objective_evaluations = 0
+
     def objective(values: np.ndarray) -> float:
+        nonlocal objective_evaluations
+        objective_evaluations += 1
         try:
             path = build_racing_line_path(
                 track,
@@ -197,18 +227,28 @@ def optimise_racing_line(
                 tuple(float(value) for value in values),
                 config.boundary_margin_m,
             )
-            curvature = np.asarray(
-                [sample.curvature_1_per_m for sample in path.samples[:-1]],
-                dtype=np.float64,
-            )
-            intervals = np.asarray(
-                [
-                    path.samples[index + 1].s_m - path.samples[index].s_m
-                    for index in range(unique_count)
-                ],
-                dtype=np.float64,
-            )
-            value = float(np.sum(curvature * curvature * intervals))
+            if config.objective == "lap_time":
+                value = build_speed_profile(path.as_baseline_path(), limits).lap_time_s
+                path_line = LineString([(sample.x_m, sample.y_m) for sample in path.samples])
+                clearance = min(
+                    path_line.distance(outer_boundary),
+                    path_line.distance(inner_boundary),
+                )
+                violation = max(0.0, config.boundary_margin_m - clearance)
+                value += _CLEARANCE_PENALTY_WEIGHT * violation
+            else:
+                curvature = np.asarray(
+                    [sample.curvature_1_per_m for sample in path.samples[:-1]],
+                    dtype=np.float64,
+                )
+                intervals = np.asarray(
+                    [
+                        path.samples[index + 1].s_m - path.samples[index].s_m
+                        for index in range(unique_count)
+                    ],
+                    dtype=np.float64,
+                )
+                value = float(np.sum(curvature * curvature * intervals))
             return value if math.isfinite(value) else _INVALID_OBJECTIVE_PENALTY
         except Exception:
             return _INVALID_OBJECTIVE_PENALTY
@@ -237,6 +277,8 @@ def optimise_racing_line(
         max_iterations=config.max_iterations,
         ftol=config.ftol,
         lap_time_improvement_threshold_s=config.lap_time_improvement_threshold_s,
+        objective=config.objective,
+        objective_evaluation_count=objective_evaluations,
         start_strategy="centerline_zero",
     )
     if not result.success or not np.all(np.isfinite(result.x)):

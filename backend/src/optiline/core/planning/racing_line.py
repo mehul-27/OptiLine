@@ -12,7 +12,7 @@ from scipy.interpolate import CubicSpline
 from shapely.geometry import LineString
 from shapely.ops import unary_union
 
-from optiline.core.planning.config import PLANNING_SCHEMA_VERSION
+from optiline.core.planning.config import PLANNING_SCHEMA_VERSION, OptimisationObjective
 from optiline.core.planning.contracts import BaselinePath, PathSample
 from optiline.core.track.geometry import as_array, compute_curvature
 from optiline.core.track.schema import Track
@@ -43,6 +43,8 @@ class RacingLineOptimiserMetadata:
     max_iterations: int
     ftol: float
     lap_time_improvement_threshold_s: float
+    objective: OptimisationObjective
+    objective_evaluation_count: int
     start_strategy: str
 
 

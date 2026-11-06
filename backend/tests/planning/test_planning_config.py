@@ -106,6 +106,7 @@ def test_racing_line_optimisation_config_defaults_and_validation() -> None:
     assert config.boundary_margin_m == pytest.approx(0.5)
     assert config.max_iterations == 200
     assert config.ftol == pytest.approx(1e-9)
+    assert config.objective == "curvature_energy"
     assert config.lap_time_improvement_threshold_s == pytest.approx(0.01)
 
     with pytest.raises(ValidationError):
@@ -126,6 +127,8 @@ def test_racing_line_optimisation_config_defaults_and_validation() -> None:
         RacingLineOptimisationConfig(lap_time_improvement_threshold_s=math.nan)
     with pytest.raises(ValidationError):
         RacingLineOptimisationConfig(lap_time_improvement_threshold_s=math.inf)
+    with pytest.raises(ValidationError):
+        RacingLineOptimisationConfig(objective="unknown")  # type: ignore[arg-type]
     with pytest.raises(ValidationError):
         RacingLineOptimisationConfig(schema_version=2)
     with pytest.raises(ValidationError):

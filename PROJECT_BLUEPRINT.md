@@ -175,8 +175,15 @@ M4.2 racing-line contract (implemented):
 - Geometric objective: minimise `sum(kappa_i^2 * ds_i)` with deterministic SciPy SLSQP. This is minimum curvature energy, not lap time and not a global optimum.
 - Candidate evaluation: each candidate is adapted to the M4.1 path interface, evaluated by the unchanged M4.1 speed-profile builder and independently validated. The validator adds self-intersection, boundary-clearance, offset-bound, offset-fold, spline-provenance and reference-identity checks.
 - Selection: the M4.1 baseline is always a candidate. A candidate is reported as a meaningful improvement only when it is independently feasible and `candidate_lap_time < baseline_lap_time - threshold`. The threshold is a configurable numerical reporting tolerance, not a physical parameter; its default is `0.01 s`. Otherwise the baseline is selected and no improvement is claimed.
-- Limitations: local geometric optimisation, pointwise lateral checks, no direct lap-time objective, no racing-line global optimality claim and no real-world tyre-grip claim. A minimum-curvature line may be slower; the circle test demonstrates this fallback.
+- Limitations: M4.2 uses local geometric optimisation and pointwise lateral checks; its default objective remains geometric. M4.3 adds an optional direct lap-time objective. No racing-line global optimality claim and no real-world tyre-grip claim. A minimum-curvature line may be slower; the circle test demonstrates this fallback.
 - Dependencies: SciPy 1.18.1 under BSD-3-Clause (with bundled OpenBLAS/LAPACK and GCC runtime components recorded in `DEPENDENCIES.md`). No CasADi, IPOPT, RL, controller or frontend work.
+
+M4.3 direct lap-time objective (implemented):
+- Objective selection: `RacingLineOptimisationConfig.objective` selects `"curvature_energy"` (default, preserving M4.2) or `"lap_time"`.
+- Lap-time evaluation: every objective trial constructs the periodic-offset path, applies the existing boundary-margin and corridor offset constraints, builds the unchanged M4.1 speed profile and uses its lap time as the objective. A path-level clearance penalty discourages trials whose sampled chords violate the configured boundary margin. The final candidate still passes the independent racing-line validator.
+- Reporting: the same configurable lap-time improvement threshold (default `0.01 s`) controls whether a feasible faster candidate is reported as an improvement. It is not the optimisation objective and not a physical parameter.
+- Cost: direct lap-time optimization is finite-difference SLSQP over spline control offsets and therefore expensive. The metadata records the objective and objective-evaluation count; `max_iterations` remains the bound. Representative fixtures are tested with explicitly bounded control-point counts and iterations.
+- Limitations: local SLSQP, finite-difference objective, no global minimum-lap-time claim, and dependence on the configured vehicle/planning limits, especially the illustrative lateral-acceleration constraint. No controller, RL, frontend or API work.
 
 ## 8. Reinforcement learning
 
@@ -224,8 +231,10 @@ The RL environment must use the same simulation model as validation and optimisa
 ### M4 — Baseline path and speed optimiser
 - **M4.1 (implemented):** centreline-derived baseline path, arc-length and signed-curvature data, configurable planning limits, cyclic forward/backward flying-lap speed profile, deterministic lap timing, independent feasibility/corridor validation and analytic circle/oval tests.
 - **M4.2 (implemented):** periodic B-spline lateral-offset racing line, boundary-constrained minimum-curvature SLSQP optimization, M4.1 speed-profile reuse through an adapter, independent racing-line validation, deterministic baseline fallback and validated lap-time comparison.
+- **M4.3 (implemented):** selectable geometric-curvature or direct lap-time objective; direct objective evaluates the unchanged M4.1 speed profile, applies path-level clearance penalties during trials, uses the same independent final validation and improvement threshold, and records objective-evaluation counts.
 - **M4.1 limitations:** centreline-only baseline, constant lateral-acceleration planning constraint, pointwise sampled lateral checks, no curvature reconstruction between samples, no tyre-saturation/load-transfer/combined-slip model, no offset/racing line in the baseline, no standing start and no optimiser in M4.1. The `4.0 m/s^2` lateral limit is illustrative.
-- **M4.2 limitations:** geometric minimum-curvature objective only; local SLSQP optimization; pointwise lateral checks; boundary offset bounds use nearest local normal intersections; no direct lap-time optimization, no global optimality and no real-world grip claim. A minimum-curvature candidate may be slower and is then rejected in favour of the baseline.
+- **M4.2 limitations:** geometric minimum-curvature objective only; local SLSQP optimization; pointwise lateral checks; boundary offset bounds use nearest local normal intersections; no direct lap-time optimization in M4.2, no global optimality and no real-world grip claim. A minimum-curvature candidate may be slower and is then rejected in favour of the baseline.
+- **M4.3 limitations:** direct lap time is still a local finite-difference SLSQP result, not a global minimum; objective evaluations are expensive; path-level clearance is a trial penalty and the final independent validator is authoritative; results depend on the illustrative planning limits.
 - Evaluate CasADi/IPOPT in a bounded experiment only after the vehicle and track interfaces are stable; record solver metadata and validate every candidate lap in the authoritative simulation.
 - Acceptance: valid laps on simple test circuits; optimised time is compared with a baseline and no improvement is claimed without measurement.
 
@@ -258,6 +267,7 @@ Milestones can be reordered only with a stated reason. Do not implement the enti
 - Test dynamic-model slip-angle signs, understeer/oversteer response, low-speed transitions, RK4/Euler comparison, timestep convergence and long-run numerical stability.
 - Test baseline path closure and arc length, speed-profile limits and convergence, flying-lap timing, independent feasibility and corridor containment on the analytic circle and oval.
 - Test racing-line spline closure, boundary constraints, self-intersection, offset folding, corridor clearance, deterministic SLSQP, baseline fallback and independently validated lap-time comparison.
+- Test geometric versus direct lap-time objective selection, direct-objective convergence/fallback, objective evaluation counts, runtime bounds, baseline fallback and improvement-threshold behaviour.
 - Test track validation for invalid geometry and boundary departures.
 - Test optimiser feasibility independently of its objective score.
 - Test API data contracts and schema validation.

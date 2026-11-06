@@ -1,6 +1,6 @@
 # OptiLine Dependency and Licence Register
 
-**Status:** M4.2. Keep this register current when adding, deferring or rejecting a dependency.
+**Status:** M4.3. Keep this register current when adding, deferring or rejecting a dependency.
 **Project licence:** Not selected. Resolve before public distribution or substantial third-party code reuse.
 
 ## Adopted
@@ -15,10 +15,10 @@
 | NumPy | 2.5.4 | BSD-3-Clause | Numeric geometry, resampling, curvature and width calculations | M1.1 |
 | Pydantic | 2.14.2 | MIT | Versioned track and vehicle schemas and validation | M1.1/M2.1 |
 | Shapely | 2.2.0 | BSD-3-Clause; bundled GEOS is LGPL-2.1 | Planar validity, containment, self-intersection and distance checks | M1.1 |
-| SciPy | 1.18.1 | BSD-3-Clause; bundled OpenBLAS (BSD-3-Clause), LAPACK (BSD-3-Clause-Open-MPI), GCC runtime (GPL-3.0-or-later WITH GCC-exception-3.1) | Periodic spline and constrained SLSQP racing-line optimization | M4.2 |
+| SciPy | 1.18.1 | BSD-3-Clause; bundled OpenBLAS (BSD-3-Clause), LAPACK (BSD-3-Clause-Open-MPI), GCC runtime (GPL-3.0-or-later WITH GCC-exception-3.1) | Periodic spline and constrained SLSQP geometric/lap-time racing-line optimization | M4.2/M4.3 |
 | types-shapely | 2.1.0.20261030 | Apache-2.0 | Typing stubs for Shapely under strict mypy | M1.1 (dev only) |
 
-M2.1 and M3.1 add no new dependency. The kinematic and dynamic bicycle models use the Python standard library and the existing Pydantic configuration layer. M4.1 added no dependency; baseline planning uses the existing NumPy, Pydantic and Shapely stack. M4.2 adds SciPy 1.18.1 for periodic spline interpolation and SLSQP constrained geometric optimization.
+M2.1 and M3.1 add no new dependency. The kinematic and dynamic bicycle models use the Python standard library and the existing Pydantic configuration layer. M4.1 added no dependency; baseline planning uses the existing NumPy, Pydantic and Shapely stack. M4.2 adds SciPy 1.18.1 for periodic spline interpolation and constrained geometric optimization. M4.3 adds no dependency; it uses the same SciPy optimization stack and the M4.1 speed-profile pipeline.
 
 ## Deferred
 
