@@ -102,3 +102,9 @@ The named-circuit benchmark decisions below describe the original hand-drawn fix
 - **Evaluate all six saved PPO checkpoints on the three mapped layouts before retraining.** Checkpoint and fixture hashes tie the comparison to the exact policies and geometry used.
 - **Use 20 paired starts per circuit and allow 900 seconds per episode.** Seeds `230000`–`230019` give every method the same starts, and the longer limit accommodates the full-length laps at the existing vehicle's 12 m/s speed cap.
 - **Replay seed `230000` on a shared simulation clock at 20× playback.** The first paired trial provides a reproducible comparison, and the accelerated playback fits each full-length lap into 30 seconds or less.
+
+## Baseline speed-cap sweep
+
+- **Vary the speed cap with the controller, vehicle limits, tracks, and paired starts fixed.** This isolates the cap as a factor in lap completion, time, and braking.
+- **Screen six caps from 12 to 32 m/s on four starts per circuit, then check the highest passing cap on the full 20-start set.** A common cap keeps the next benchmark comparable across all three circuits.
+- **Use 32 m/s for the next frozen-policy test.** The baseline completed all 60 confirmation laps and spent 22.5–31.1% of lap steps issuing a braking command of at least 0.30 m/s².

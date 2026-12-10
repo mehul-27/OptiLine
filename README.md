@@ -270,3 +270,26 @@ Every method completed **20/20 laps on each circuit**. All 420 episodes finished
 | Centreline baseline | **491.636** | **281.104** | **584.784** |
 
 The seven-track checkpoint led the saved agents on all three circuits. Its mean paired laps were 0.250 s, 1.113 s, and 0.708 s slower than the centreline baseline on Silverstone, Monaco, and Spa, respectively.
+
+## Baseline speed-cap sweep
+
+The sweep changes the centreline controller's speed ceiling and the simulator's maximum speed together. The controller, acceleration and braking limits, fixtures, 0.1 s timestep, and 900 s episode limit stay fixed.
+
+All six caps from 12 to 32 m/s in 4 m/s steps passed all four paired starts on each circuit. **32 m/s (115.2 km/h)** was the highest tested cap. To reproduce the screen and confirmation from `backend`, run:
+
+```bash
+uv run --locked python scripts/sweep_mapped_speed_caps.py
+uv run --locked python scripts/sweep_mapped_speed_caps.py --caps 32 --starts 20
+```
+
+The script writes per-circuit reports and trial telemetry to `data/rl/mapped_speed_sweep/`.
+
+The baseline completed 20/20 laps on each circuit at 32 m/s. The 12 m/s reference uses the centreline laps from the frozen mapped-circuit benchmark with the same fixture hashes and paired starts. Time and telemetry columns average completed laps.
+
+| Circuit | Mean at 12 m/s (s) | Mean at 32 m/s (s) | Below 95% of 32 m/s | Braking at 32 m/s |
+| --- | ---: | ---: | ---: | ---: |
+| Silverstone | 491.636 | 228.836 | 60.5% | 25.0% |
+| Monaco | 281.104 | 158.660 | 81.1% | 31.1% |
+| Spa-Francorchamps | 584.784 | 256.995 | 51.8% | 22.5% |
+
+Braking counts steps with a braking command of at least 0.30 m/s². The higher cap also changes Gymnasium's speed observation, which divides the car's speed by its cap. A frozen policy's higher-cap results therefore measure transfer to a changed operating range.
