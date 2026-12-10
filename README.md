@@ -215,3 +215,14 @@ On the 901 m flat Spa schematic, all six methods completed 20/20 valid laps befo
 | Three-track agent | 81.576 s | 81.391–81.705 s |
 | Original agent | 81.917 s | 81.765–82.052 s |
 | Centreline baseline | 86.905 s | 86.752–87.058 s |
+
+## Seven-track fine-tuning
+
+From `backend`, continue the six-track checkpoint with Spa added and compare the result with the five saved policies and the baseline.
+
+```bash
+uv run --locked --group training python scripts/retrain_with_spa.py
+uv run --locked --group training python scripts/evaluate_seven_track_retraining.py
+```
+
+The selected checkpoint, validation manifest, per-trial comparison, and recorded checkpoint trajectories are written to `data/rl/seven_track_retraining/`.

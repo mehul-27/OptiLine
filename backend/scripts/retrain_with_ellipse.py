@@ -36,13 +36,14 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def main(*, track_count: Literal[3, 4, 5, 6] = 3) -> None:
+def main(*, track_count: Literal[3, 4, 5, 6, 7] = 3) -> None:
     run_names = {
         2: "first_agent",
         3: "three_track_retraining",
         4: "four_track_retraining",
         5: "five_track_retraining",
         6: "six_track_retraining",
+        7: "seven_track_retraining",
     }
     run_name = run_names[track_count]
     source_name = run_names[track_count - 1]
@@ -78,8 +79,10 @@ def main(*, track_count: Literal[3, 4, 5, 6] = 3) -> None:
         track_paths["clover"] = args.track_dir / "clover_r61.json"
     if track_count >= 5:
         track_paths["silverstone"] = args.track_dir / "silverstone_simple.json"
-    if track_count == 6:
+    if track_count >= 6:
         track_paths["monaco"] = args.track_dir / "monaco_simple.json"
+    if track_count == 7:
+        track_paths["spa"] = args.track_dir / "spa_simple.json"
     track_hashes = {name: sha256(path) for name, path in track_paths.items()}
     for name, track in original["tracks"].items():
         if track_hashes.get(name) != track["track_sha256"]:
