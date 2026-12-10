@@ -189,9 +189,11 @@ M4.3 direct lap-time objective (implemented):
 
 RL is complementary to the optimiser, not a replacement for it. The optimiser supplies a benchmark and may optionally provide a reference trajectory.
 
-Initial RL controls may include steering, throttle and brake. Observations may include speed, heading error, lateral offset, local curvature and relevant vehicle state. Define rewards and termination rules carefully to discourage track departures, collisions, unstable behaviour and simulator exploitation.
+The Gymnasium entry point is `from optiline.rl.env import DrivingEnv`, constructed as `DrivingEnv(track, vehicle, *, dt_s=0.05, max_steps=10_000)`. `reset(seed=..., options={"initial_state": ...})` supports reproducible episodes and an optional controlled starting state.
 
-The RL environment must use the same simulation model as validation and optimisation wherever practical. Start RL only after deterministic vehicle behaviour, track boundaries and episode termination are tested. Record random seeds, configuration versions, reward definitions and evaluation results.
+Use a two-value `float32` action in `[-1, 1]` for normalized steering and signed acceleration/braking. Scale steering by the configured maximum steering angle, positive acceleration by maximum acceleration and negative acceleration by maximum braking. The `float32` observation is `[speed_fraction, tanh(lateral_offset_m / 5), sin(heading_error_rad), cos(heading_error_rad), tanh(10 * curvature_10m_ahead_1_per_m)]`. Reward signed progress divided by lap length, subtract `0.25 / max_steps` per step, add `1` on valid lap completion and subtract `2` for off-track termination. Return lap completion and off-track as Gymnasium `terminated`; return the step limit as `truncated`.
+
+The RL environment must use the same simulation model as validation and optimisation wherever practical. Validate deterministic headless driving episodes, track boundaries and episode termination before adding an RL environment or training. This work can proceed before the M5 telemetry UI because the episode runner uses the backend directly. Record random seeds, configuration versions, reward definitions and evaluation results.
 
 ## 9. Units, timing and telemetry
 
@@ -244,9 +246,9 @@ The RL environment must use the same simulation model as validation and optimisa
 - Acceptance: displayed values agree with backend run data and can be reproduced.
 
 ### M6 — RL integration
-- Wrap the tested simulation as a Gymnasium environment and train an initial agent.
-- Evaluate against a fixed benchmark across repeatable trials.
-- Acceptance: documented learning/evaluation metrics; no claim of superiority without evidence.
+- **M6.1 (implemented):** headless fixed-step driving episodes using the kinematic bicycle step on validated, calibrated tracks. Episodes report signed centreline progress, detect directed crossings of the finite start/finish gate, and interpolate lap time within the simulation step. They terminate on lap completion, swept rear-axle departure from the corridor, or the step limit. The analytic circle and oval cover progress, lap completion, gate handling, and corridor departures. Progress uses nearest-centreline projection and can be ambiguous on tracks with nearby sections. Lap completion uses net gate crossings independently of that projection.
+- **M6.2 (implemented):** `DrivingEnv` wraps the headless episode with seeded reset, bounded continuous actions, track-relative observations and progress rewards. Validate the Gymnasium contract and deterministic lap outcomes on the circle and oval.
+- **M6.3 (first benchmark implemented):** train a shared policy on the analytic circle and oval and evaluate it alongside the M4.1 centreline feedback baseline. Use separate seeded starts for checkpoint selection and final evaluation. Compare completion across all trials and lap times among valid completions. This benchmark covers the two training circuits and their initial-state variation.
 
 ### M7 — Image tracing and quality improvements
 - Support image references and manual boundary tracing robustly; evaluate assisted extraction later.

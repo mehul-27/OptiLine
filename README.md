@@ -1,12 +1,13 @@
 # OptiLine
 
-OptiLine is a browser-based 2D vehicle-dynamics and racing-line optimisation simulator. It combines track authoring and calibration, a deterministic vehicle simulation, a minimum-lap-time optimiser, and an experimental reinforcement-learning agent.
+OptiLine is a browser-based 2D vehicle-dynamics and racing-line optimisation simulator. It combines track authoring and calibration, deterministic vehicle simulation, racing-line optimisation, and reinforcement-learning experiments.
 
-The project is an engineering simulator with a visual interface, not a racing game. M1.1 track schema and geometry, the M2.1 kinematic bicycle, the M3.1 dynamic single-track prototype, the M4.1 baseline planner, the M4.2 geometric racing-line optimiser and the M4.3 direct lap-time objective are implemented. There is no global minimum-lap-time optimiser, RL environment or UI yet.
+The backend implements track geometry, kinematic and dynamic vehicle models, racing-line optimisation, headless driving episodes, and a Gymnasium environment. The first RL benchmark trains and evaluates a shared policy on the circle and oval fixtures. The browser UI and API remain pending.
 
 ## Documentation
 
 - [PROJECT_BLUEPRINT.md](PROJECT_BLUEPRINT.md) — authoritative specification, milestones, and acceptance criteria.
+- [decisions.md](decisions.md) — concise reasons for RL sequencing and environment design.
 - [RULES.md](RULES.md) — architectural and change-management rules.
 - [DEPENDENCIES.md](DEPENDENCIES.md) — adopted, deferred and rejected dependencies with licences.
 
@@ -60,9 +61,12 @@ backend/src/optiline/core/simulation/
 backend/src/optiline/core/planning/
                     Centreline path, speed profile, lap timing, validator and
                     geometric racing-line optimiser
+backend/src/optiline/rl/
+                    Headless episodes and Gymnasium environment
 frontend/           React + TypeScript editor (M1.2+)
 DEPENDENCIES.md     Dependency and licence register
 PROJECT_BLUEPRINT.md
+decisions.md
 RULES.md
 ```
 
@@ -72,4 +76,65 @@ Read `PROJECT_BLUEPRINT.md` before changing architecture. Implement only the cur
 
 ## Status
 
-M1.1 covers the versioned track schema, known-distance calibration, core geometry validation and analytic fixtures. It supports corridors whose derived nearest-point centerline is continuous; detected centerline discontinuities are not simulation-ready. M2.1 adds a deterministic, configuration-driven rear-axle kinematic bicycle. M3.1 adds a six-state rear-axle dynamic single-track model with linear cornering stiffness, a smooth low-speed kinematic/dynamic blend, and both RK4 and semi-implicit Euler integration; RK4 is selected for accuracy. The dynamic state uses rear-axle velocities; its longitudinal control is an acceleration-equivalent force command, not a realised acceleration. M4.1 adds a validated-centreline baseline path, arc-length/curvature data, a configurable planning-limit contract, a cyclic forward/backward flying-lap speed profile, deterministic lap timing and an independent corridor/feasibility validator. The initial `4.0 m/s^2` lateral limit is illustrative, not a tyre-grip prediction. M4.2 adds a periodic B-spline lateral-offset racing line, boundary-constrained minimum-curvature SLSQP optimisation, M4.1 speed-profile reuse, independent racing-line validation and deterministic baseline fallback. M4.3 adds a selectable direct lap-time objective that evaluates candidates through the unchanged M4.1 speed profile; `curvature_energy` remains the default objective, preserving M4.2 behaviour. A candidate is selected only if independently feasible and at least `0.01 s` faster under the M4.1 assumptions, using a configurable reporting threshold; direct lap-time optimisation is local and not a global minimum-lap-time claim. Nonlinear tyres, load transfer, aerodynamics, global minimum-lap-time optimisation, RL environment and UI are not implemented. No licence has been selected yet.
+M1.1 covers the versioned track schema, known-distance calibration, core geometry validation and analytic fixtures. It supports corridors whose derived nearest-point centerline is continuous; detected centerline discontinuities are not simulation-ready. M2.1 adds a deterministic, configuration-driven rear-axle kinematic bicycle. M3.1 adds a six-state rear-axle dynamic single-track model with linear cornering stiffness, a smooth low-speed kinematic/dynamic blend, and both RK4 and semi-implicit Euler integration; RK4 is selected for accuracy. The dynamic state uses rear-axle velocities; its longitudinal control is an acceleration-equivalent force command, not a realised acceleration. M4.1 adds a validated-centreline baseline path, arc-length/curvature data, a configurable planning-limit contract, a cyclic forward/backward flying-lap speed profile, deterministic lap timing and an independent corridor/feasibility validator. The initial `4.0 m/s^2` lateral limit is illustrative, not a tyre-grip prediction. M4.2 adds a periodic B-spline lateral-offset racing line, boundary-constrained minimum-curvature SLSQP optimisation, M4.1 speed-profile reuse, independent racing-line validation and deterministic baseline fallback. M4.3 adds a selectable direct lap-time objective that evaluates candidates through the unchanged M4.1 speed profile; `curvature_energy` remains the default objective, preserving M4.2 behaviour. A candidate is selected only if independently feasible and at least `0.01 s` faster under the M4.1 assumptions, using a configurable reporting threshold; direct lap-time optimisation is local and not a global minimum-lap-time claim. Nonlinear tyres, load transfer, aerodynamics, global minimum-lap-time optimisation and UI are not implemented. No licence has been selected yet.
+
+## Gymnasium environment
+
+M6.2 wraps the M6.1 headless episode in `DrivingEnv`. Pass a calibrated, validated `Track` and a kinematic `VehicleConfig`. The action contains normalized steering and signed acceleration or braking. The environment returns track-relative observations, rewards signed lap progress, and reports lap completion, departure, or the step limit.
+
+```python
+import numpy as np
+
+from optiline.rl.env import DrivingEnv
+
+env = DrivingEnv(track, vehicle, dt_s=0.05, max_steps=10_000)
+observation, info = env.reset(seed=7)
+action = np.array([0.0, 0.5], dtype=np.float32)
+observation, reward, terminated, truncated, info = env.step(action)
+```
+
+`reset(options={"initial_state": state})` accepts a `VehicleState` for controlled rollouts.
+
+## First agent benchmark
+
+From `backend`, run the CPU training and evaluation with the locked training group.
+
+```bash
+uv run --locked --group training python scripts/train_first_agent.py
+```
+
+The script starts one policy from centreline-controller demonstrations and fine-tunes it with PPO. It selects a checkpoint with validation starts and evaluates both the selected policy and the baseline on 20 separate paired starts per track. `data/rl/first_agent/` contains the selected `policy.zip` and `evaluation.json` with settings and per-trial results.
+
+The first run collected 32,768 PPO steps and selected the 24,576-step checkpoint. The baseline follows the M4.1 centreline speed profile in the same kinematic simulator. The evaluation varies starting states on the two training tracks.
+
+| Track | Agent completions | Agent mean lap | Baseline completions | Baseline mean lap |
+| --- | ---: | ---: | ---: | ---: |
+| Circle | 20/20 | 26.653 s | 20/20 | 26.617 s |
+| Oval | 20/20 | 33.826 s | 20/20 | 34.027 s |
+
+To fine-tune the saved checkpoint with the ellipse and evaluate all three methods on fresh paired starts, run these from `backend`.
+
+```bash
+uv run --locked --group training python scripts/retrain_with_ellipse.py
+uv run --locked --group training python scripts/evaluate_retrained_agent.py
+```
+
+`data/rl/three_track_retraining/` contains the fine-tuned checkpoint, validation manifest, per-trial comparison, and checkpoint trajectories used for the recording.
+
+For the four-track continuation and paired comparison, run these from `backend`.
+
+```bash
+uv run --locked --group training python scripts/retrain_with_clover.py
+uv run --locked --group training python scripts/evaluate_four_track_retraining.py
+```
+
+These scripts verify the saved checkpoints and write the new policy, validation manifest, per-trial comparison, and recording trajectories to `data/rl/four_track_retraining/`.
+
+For the five-track continuation with the simplified Silverstone circuit, run these from `backend`.
+
+```bash
+uv run --locked --group training python scripts/retrain_with_silverstone.py
+uv run --locked --group training python scripts/evaluate_five_track_retraining.py
+```
+
+The new checkpoint, five-way comparison, and recording trajectories are generated in `data/rl/five_track_retraining/`.

@@ -1,6 +1,6 @@
 # OptiLine Dependency and Licence Register
 
-**Status:** M4.3. Keep this register current when adding, deferring or rejecting a dependency.
+**Status:** M6.3. Keep this register current when adding, deferring or rejecting a dependency.
 **Project licence:** Not selected. Resolve before public distribution or substantial third-party code reuse.
 
 ## Adopted
@@ -16,9 +16,12 @@
 | Pydantic | 2.14.2 | MIT | Versioned track and vehicle schemas and validation | M1.1/M2.1 |
 | Shapely | 2.2.0 | BSD-3-Clause; bundled GEOS is LGPL-2.1 | Planar validity, containment, self-intersection and distance checks | M1.1 |
 | SciPy | 1.18.1 | BSD-3-Clause; bundled OpenBLAS (BSD-3-Clause), LAPACK (BSD-3-Clause-Open-MPI), GCC runtime (GPL-3.0-or-later WITH GCC-exception-3.1) | Periodic spline and constrained SLSQP geometric/lap-time racing-line optimization | M4.2/M4.3 |
+| Gymnasium | 1.4.0 | MIT | Standard RL environment and space API for the headless driving environment | M6.2 |
+| Stable-Baselines3 | 2.9.2 | MIT | Optional initial RL algorithms | M6.3 |
+| PyTorch (CPU) | 2.15.0 | BSD-3-Clause | CPU tensor backend for the optional Stable-Baselines3 training group | M6.3 |
 | types-shapely | 2.1.0.20261030 | Apache-2.0 | Typing stubs for Shapely under strict mypy | M1.1 (dev only) |
 
-M2.1 and M3.1 add no new dependency. The kinematic and dynamic bicycle models use the Python standard library and the existing Pydantic configuration layer. M4.1 added no dependency; baseline planning uses the existing NumPy, Pydantic and Shapely stack. M4.2 adds SciPy 1.18.1 for periodic spline interpolation and constrained geometric optimization. M4.3 adds no dependency; it uses the same SciPy optimization stack and the M4.1 speed-profile pipeline.
+M2.1 and M3.1 add no new dependency. The kinematic and dynamic bicycle models use the Python standard library and the existing Pydantic configuration layer. M4.1 added no dependency; baseline planning uses the existing NumPy, Pydantic and Shapely stack. M4.2 adds SciPy 1.18.1 for periodic spline interpolation and constrained geometric optimization. M4.3 adds no dependency; it uses the same SciPy optimization stack and the M4.1 speed-profile pipeline. M6.2 adds Gymnasium 1.4.0 for its standard environment API and action/observation spaces. The headless episode itself remains usable without importing Gymnasium. M6.3 uses Stable-Baselines3 and CPU-only PyTorch in the optional `training` group for PPO fine-tuning.
 
 ## Deferred
 
@@ -30,8 +33,6 @@ M2.1 and M3.1 add no new dependency. The kinematic and dynamic bicycle models us
 | PixiJS | Frontend milestone | MIT | WebGL/WebGPU rendering | Only if a Canvas benchmark shows it is needed |
 | CasADi | M4 | LGPL-3.0+ | Optimal-control formulation | Vehicle and track interfaces are not stable yet; legal review required |
 | IPOPT | M4 | EPL-2.0 | Nonlinear solver via CasADi | Same as CasADi; review distribution obligations |
-| Gymnasium | M6 | MIT | RL environment API | Deterministic simulation and validation must exist first |
-| Stable-Baselines3 | M6 | MIT | Initial RL algorithms | Pulls PyTorch and is not needed before M6 |
 
 ## Reference-only or rejected
 

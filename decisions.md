@@ -1,0 +1,67 @@
+# OptiLine decisions
+
+## Headless episodes
+
+- **Do RL groundwork before the telemetry UI.** The backend can verify track progress and lap endings directly.
+- **Run episodes through the existing kinematic bicycle model.** This keeps physics and corridor checks consistent with the headless simulator.
+- **Use circle and oval fixtures.** Their known geometry makes progress, finish crossings, and departures repeatable.
+
+## Gymnasium environment
+
+- **Wrap `DrivingEpisode` in `DrivingEnv` and support an optional initial state.** Gymnasium supplies the standard API and seeding, while a supplied state makes controlled tests repeatable.
+- **Use two continuous actions in `[-1, 1]`.** Normalized steering and signed acceleration or braking map directly to each vehicle's configured limits.
+- **Use five bounded track-relative observations.** Speed, lateral offset, heading encoded as sine and cosine, and curvature 10 m ahead provide local driving cues on comparable scales.
+- **Reward signed progress, charge a small step cost, and score the outcome.** Normalized progress makes the reward comparable across track lengths, while the finish bonus and departure penalty favour valid laps.
+- **Terminate on a finish or departure and truncate on the step limit.** The distinction tells a future learning algorithm whether the episode ended because of a driving outcome or a time budget.
+- **Verify the wrapper before training.** The Gymnasium checker and deterministic laps exercise the interface and reward before a policy depends on them.
+
+## First trained policy
+
+- **Train one policy on both tracks, starting from centreline-controller demonstrations and fine-tuning with PPO.** Demonstrations give the policy initial steering and speed control while PPO uses the environment reward to improve its rollouts.
+- **Keep Stable-Baselines3 and CPU PyTorch in the optional training group.** Core simulator users can install the regular backend dependencies while training uses a locked CPU setup.
+- **Use the existing centreline speed plan in a closed-loop baseline.** Rolling the baseline through `DrivingEnv` lets both methods use the same vehicle, 0.1 s timestep, and finish and departure rules.
+- **Separate demonstrations, PPO starts, validation, and final evaluation.** Choose a checkpoint by validation completion count and then mean reward, and pair both methods on the same 20 final start states per track.
+- **Vary starting position, heading, and speed at the gate.** These trials measure robustness to starting conditions on the two training circuits.
+- **Count all trials in completion rates and time only valid laps.** This keeps failures visible and avoids assigning lap times to departures or timeouts.
+
+## Unseen track and training recording
+
+- **Hold out a 70 × 40 m semi-axis ellipse and verify the original checkpoint before loading it.** The ellipse exposes the frozen policy to continuously changing curvature on a geometry outside its circle and oval training set.
+- **Keep the centreline controller, vehicle, timestep, and episode rules from the first benchmark.** Pair both methods on 20 new seeded gate starts so differences are measured under the same conditions.
+- **Record a separate reproduction of the original training after running the frozen evaluation.** Fixed-seed rollouts at policy checkpoints show how driving changes while the original model and the unseen-track comparison remain intact.
+
+## Three-track fine-tuning
+
+- **Continue from the saved policy and its PPO optimizer.** A separate output checkpoint preserves the two-track policy as a direct comparison.
+- **Use two rollout workers per circuit.** Equal step exposure gives the ellipse training time while keeping the circle and oval in the mix.
+- **Select by validation lap completion, then mean valid lap time.** This prioritises reliable laps and measures speed among checkpoints with equal completion counts.
+- **Evaluate all three methods on 20 fresh paired starts per track.** The saved policy, fine-tuned policy, and centreline baseline face identical initial states and simulation rules.
+- **Replay the saved policy and each fine-tuning checkpoint at the same validation start.** The three panels make changes in driving visible across circuits and identify the selected checkpoint.
+
+## Harder unseen circuit
+
+- **Freeze the 439 m clover circuit before running the policies.** Its 11 m corridor, tighter curvature, and alternating bend directions introduce steering reversals beyond the circle, oval, and ellipse used in training.
+- **Evaluate both saved checkpoints and the same centreline controller on 20 fresh paired starts.** The checkpoint hashes, vehicle limits, timestep, and episode rules keep the comparison tied to the same conditions without more training.
+- **Replay seed `13000` on a shared clock.** Choosing the first test seed in advance avoids picking a favourable run, and freezing each car at its termination makes departures and finishes visible.
+
+## Four-track fine-tuning
+
+- **Continue from the three-track checkpoint and its PPO optimizer.** This adds clover experience to the latest policy and leaves both saved checkpoints available for comparison.
+- **Use two rollout workers per track for 65,536 additional steps.** Equal exposure adds clover training while keeping the circle, oval, and ellipse in the rollout mix.
+- **Select from four checkpoints using 16 separate validation starts.** Rank by completion first and mean valid lap time second, then compare all four methods on fresh paired seeds `14000`–`14019` per track.
+- **Record all four tracks from the starting policy through each checkpoint.** Reusing one validation start per track makes the handling changes visible under the same initial conditions.
+
+## Silverstone and policy history
+
+- **Build a compact Silverstone-inspired fixture with original geometry.** It keeps the clockwise layout, linked bends, and long straights while fitting the existing simulator time budget. [Official circuit map](https://www.silverstone.co.uk/sites/default/files/pdf/SF%20Accessibility%20Guide%202024%20v2.pdf#page=2)
+- **Freeze the circuit and all three checkpoint hashes before evaluation.** The same centreline controller and 20 paired starts let us measure the saved policies on a new geometry before further training.
+- **Replay the first paired Silverstone start, seed `15000`.** Choosing the seed before evaluation makes the video traceable to an exact benchmark trial.
+- **Replay the original untrained and demonstration stages alongside the three saved policies.** Matching the circle and oval starts across milestones shows where behaviour changed without mixing track layout and starting-state effects.
+
+## Five-track fine-tuning
+
+- **Continue from the four-track checkpoint and add Silverstone.** Two rollout workers per circuit give all five tracks equal exposure during 81,920 additional PPO steps.
+- **Select among four checkpoints on 20 separate validation laps.** Completion takes priority over mean valid lap time, and the final comparison uses a fresh set of paired starts for all five methods.
+- **Record one fixed start per track at each checkpoint.** This provides a consistent view of the saved policy and the fine-tuning stages on all five circuits.
+- **Publish source, fixtures, decisions, and benchmark summaries on GitHub `main`.** Generated policies, raw rollout logs, and media use the workspace data directory so the project history stays focused on reproducible inputs and results.
+- **Preserve benchmark fixture bytes in Git.** Checkpoint manifests fingerprint exact JSON bytes, so checkout line-ending conversions would change the recorded hashes.

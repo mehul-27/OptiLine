@@ -1,3 +1,5 @@
 * text=auto eol=lf
 *.bat text eol=crlf
 *.cmd text eol=crlf
+# Checkpoint manifests identify benchmark fixtures by their exact SHA-256.
+backend/tests/fixtures/track/*.json -text !eol whitespace=cr-at-eol
