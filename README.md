@@ -194,3 +194,24 @@ Validation selected the 98,304-step checkpoint. All six methods completed 20/20 
 | Monaco | 60.414 | 60.548 | 60.736 | 61.075 | 61.300 | 65.792 |
 
 The six-track agent improved mean lap time on five circuits compared with the five-track checkpoint. Circle was 0.008 seconds slower. The comparison holds out starting states on the six training geometries.
+
+## Frozen Spa-Francorchamps benchmark
+
+From `backend`, compare all five saved policies with the M4.1 centreline baseline on the compact Spa schematic.
+
+```bash
+uv run --locked --group training python scripts/evaluate_spa.py
+```
+
+The evaluator uses paired seeds `19000`–`19019` and writes the comparison and seed-`19000` replay trajectory to `data/rl/spa/`.
+
+On the 901 m flat Spa schematic, all six methods completed 20/20 valid laps before any Spa training.
+
+| Method | Mean lap | Valid lap range |
+| --- | ---: | ---: |
+| Six-track agent | 80.485 s | 80.346–80.643 s |
+| Five-track agent | 80.701 s | 80.549–80.849 s |
+| Four-track agent | 81.015 s | 80.849–81.154 s |
+| Three-track agent | 81.576 s | 81.391–81.705 s |
+| Original agent | 81.917 s | 81.765–82.052 s |
+| Centreline baseline | 86.905 s | 86.752–87.058 s |

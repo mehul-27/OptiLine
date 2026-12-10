@@ -77,3 +77,9 @@
 - **Resume the five-track policy and add the frozen Monaco fixture.** Two rollout workers per track give Monaco equal exposure with the five existing circuits over 98,304 additional PPO steps.
 - **Select using 24 validation laps and compare on fresh paired starts.** Completion comes first and valid lap time breaks ties. All six methods use seeds `18000`–`18019` in the final comparison.
 - **Record each checkpoint from one common start per circuit.** The replay puts the pre-training policy and four fine-tuning stages in the same six-panel view.
+
+## Unseen Spa-Francorchamps benchmark
+
+- **Build a compact Spa-inspired 2D schematic.** The La Source hairpin, Eau Rouge–Raidillon bends, Kemmel Straight, and Bus Stop give the benchmark Spa’s sequence of straights and corners within the fixed episode budget. [Formula 1 circuit guide](https://www.formula1.com/en/latest/article/circuit-guide-everything-you-need-to-know-about-the-circuit-de-spa-francorchamps.pC5N3J3W9LEj8REFvU6FX.pC5N3J3W9LEj8REFvU6FX)
+- **Freeze the fixture and verify all five saved checkpoints before running Spa.** The same centreline controller and paired seeds `19000`–`19019` isolate the held-out circuit from any subsequent training.
+- **Record seed `19000` on a shared simulation clock.** A preselected start makes the replay directly traceable to the benchmark and lets viewers compare all six methods.
