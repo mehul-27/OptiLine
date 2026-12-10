@@ -98,8 +98,8 @@ h2 { font: 800 clamp(22px, 2.4vw, 31px)/1.12 var(--display); letter-spacing: -.0
 .gate-key { margin-left: 10px; background: var(--gold); border-radius: 50%; }
 .map-legend { flex-wrap: wrap; margin-right: 12px; }
 .car-key.alternate { margin-left: 7px; background: #66acd6; }
-.comparison-car .car { fill: #66acd6; }
-.comparison-car .driven-line { stroke: #66acd6; }
+.car.alternate { fill: #66acd6; }
+.driven-line.alternate { stroke: #66acd6; }
 
 .telemetry-body { padding: 16px; }
 .telemetry-run {
@@ -128,6 +128,11 @@ meter::-webkit-meter-optimum-value { background: var(--signal); border-radius: 0
 meter::-moz-meter-bar { background: var(--signal); }
 .telemetry-title { margin-top: 17px; padding-top: 13px; border-top: 1px solid var(--rule); }
 .telemetry-title span { color: var(--muted); font-weight: 500; }
+.pedal-note { margin-top: 8px; color: var(--muted); font: 500 10px var(--mono); }
+.speed-trace svg { display: block; width: 100%; height: 65px; margin-top: 5px; }
+.trace-speed { fill: none; stroke: #285673; stroke-width: 1.5; }
+.speed-cap-line { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 3; }
+.speed-trace + .telemetry-title { margin-top: 9px; padding-top: 9px; }
 .trace { margin-top: 5px; }
 .trace svg { display: block; width: 100%; height: 108px; }
 .trace-grid { stroke: var(--rule); stroke-width: 1; }

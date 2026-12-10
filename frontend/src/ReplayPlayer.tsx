@@ -24,7 +24,6 @@ export type Replay = {
 const mapWidth = 760;
 const mapHeight = 390;
 
-
 function clock(time: number): string {
   const tenths = Math.floor(time * 10 + 1e-7);
   const minutes = Math.floor(tenths / 600);
@@ -46,12 +45,13 @@ function getFrame(frames: Frame[], dt: number, time: number): Frame {
   ];
 }
 
-function Circuit({ replay, run, frame, otherRun, otherFrame }: {
+function Circuit({ replay, run, frame, otherRun, otherFrame, focus }: {
   replay: Replay;
   run: Run;
   frame: Frame;
   otherRun?: Run;
   otherFrame?: Frame;
+  focus: string;
 }) {
   const mesh = useMemo(() => {
     const { outer, inner, gate } = replay.track;
@@ -79,15 +79,18 @@ function Circuit({ replay, run, frame, otherRun, otherFrame }: {
     };
   }, [replay, run, otherRun]);
   const [a, b] = mesh.gate;
-  const car = (sample: Frame, vehicleRun: Run, path: string, alternate = false) => {
-    const [x, y] = mesh.project(sample[1], sample[2]);
+  const trail = (sample: Frame, vehicleRun: Run, path: string, alternate = false) => {
     const ratio = Math.max(0, Math.min(1, sample[7] / Math.max(1, vehicleRun.frames.at(-1)![7])));
+    return ratio > 0 && (
+      <path d={path} className={alternate ? "driven-line alternate" : "driven-line"}
+        pathLength="1" strokeDasharray={`${ratio} 1`} />
+    );
+  };
+  const car = (sample: Frame, alternate = false) => {
+    const [x, y] = mesh.project(sample[1], sample[2]);
     return (
-      <g className={alternate ? "comparison-car" : undefined}>
-        {ratio > 0 && <path d={path} className="driven-line" pathLength="1" strokeDasharray={`${ratio} 1`} />}
-        <g transform={`translate(${x} ${y}) rotate(${-sample[3] * 180 / Math.PI})`}>
-          <path className="car" d="M 10 0 L -7 -5 L -4 0 L -7 5 Z" />
-        </g>
+      <g transform={`translate(${x} ${y}) rotate(${-sample[3] * 180 / Math.PI})`}>
+        <path className={alternate ? "car alternate" : "car"} d="M 10 0 L -7 -5 L -4 0 L -7 5 Z" />
       </g>
     );
   };
@@ -96,15 +99,37 @@ function Circuit({ replay, run, frame, otherRun, otherFrame }: {
       <svg viewBox={`0 0 ${mapWidth} ${mapHeight}`} role="img" aria-label={`${replay.name} circuit and vehicle position`}>
         <path d={mesh.course} className="course" fillRule="evenodd" />
         <path d={mesh.trail} className="recorded-line" />
+        {trail(frame, run, mesh.trail)}
+        {otherRun && otherFrame && mesh.otherTrail && trail(otherFrame, otherRun, mesh.otherTrail, true)}
         <circle cx={(a[0] + b[0]) / 2} cy={(a[1] + b[1]) / 2} r="4.5" className="gate" />
-        {car(frame, run, mesh.trail)}
-        {otherRun && otherFrame && mesh.otherTrail && car(otherFrame, otherRun, mesh.otherTrail, true)}
+        <g className="vehicle-markers">
+          {focus === "b" ? <>{car(frame)}{otherFrame && car(otherFrame, true)}</>
+            : <>{otherFrame && car(otherFrame, true)}{car(frame)}</>}
+        </g>
       </svg>
       <div className="map-legend">
         <span className="car-key" /> {otherRun ? run.label : "Vehicle"}
         {otherRun && <><span className="car-key alternate" /> {otherRun.label}</>}
         <span className="gate-key" /> Start/finish
       </div>
+    </div>
+  );
+}
+
+function SpeedTrace({ run, time, duration }: { run: Run; time: number; duration: number }) {
+  const trace = useMemo(() => run.frames.map(([t, , , , speed]) => (
+    `${(6 + 336 * t / duration).toFixed(2)},${(64 - 52 * speed / run.speedCapMps).toFixed(2)}`
+  )).join(" "), [run, duration]);
+  const cursor = 6 + 336 * time / duration;
+  return (
+    <div className="speed-trace">
+      <div className="telemetry-title">Speed trace <span>Cap {(run.speedCapMps * 3.6).toFixed(1)} km/h</span></div>
+      <svg viewBox="0 0 348 70" role="img" aria-label="Vehicle speed across the lap with speed cap and replay cursor">
+        <line x1="6" x2="342" y1="12" y2="12" className="speed-cap-line" />
+        <line x1="6" x2="342" y1="64" y2="64" className="trace-grid" />
+        <polyline points={trace} className="trace-speed" vectorEffect="non-scaling-stroke" />
+        <line x1={cursor} x2={cursor} y1="6" y2="67" className="trace-cursor" />
+      </svg>
     </div>
   );
 }
@@ -167,6 +192,7 @@ export function ReplayPlayer({ replay, run, comparison }: { replay: Replay; run:
   const finished = time >= activeRun.frames.at(-1)![0];
   const outcome = activeRun.outcome === "lap_complete" ? "Lap complete" : activeRun.outcome === "off_track" ? "Off track" : "Time limit";
   const distance = Math.max(0, frame[7]) / 1000;
+  const coastingAtCap = !finished && frame[4] >= activeRun.speedCapMps - 0.005 && frame[5] === 0 && frame[6] === 0;
   const playingLabel = playing ? "Pause" : "Play";
   return (
     <section className="workbench" aria-label="Replay player">
@@ -176,7 +202,7 @@ export function ReplayPlayer({ replay, run, comparison }: { replay: Replay; run:
             <h2>{replay.name}</h2>
             <span className="panel-meta">{(replay.lengthM / 1000).toFixed(3)} km</span>
           </div>
-          <Circuit replay={replay} run={run} frame={primaryFrame} otherRun={comparison} otherFrame={comparisonFrame} />
+          <Circuit replay={replay} run={run} frame={primaryFrame} otherRun={comparison} otherFrame={comparisonFrame} focus={focus} />
         </section>
         <section className="telemetry-panel" aria-label="Vehicle telemetry">
           <div className="panel-heading"><h2>Vehicle <em>Telemetry</em></h2></div>
@@ -198,6 +224,8 @@ export function ReplayPlayer({ replay, run, comparison }: { replay: Replay; run:
               <Pedal label="Accelerator" value={frame[5]} kind="throttle" />
               <Pedal label="Brake" value={frame[6]} kind="brake" />
             </div>
+            {coastingAtCap && <p className="pedal-note">At the speed cap · zero pedal input</p>}
+            <SpeedTrace run={activeRun} time={time} duration={duration} />
             <div className="telemetry-title">Pedal commands <span>0–100%</span></div>
             <PedalTrace frames={activeRun.frames} time={time} duration={duration} />
             <div className="replay-status" role="status">
