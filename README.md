@@ -99,7 +99,7 @@ observation, reward, terminated, truncated, info = env.step(action)
 
 The [mapped circuit fixtures](backend/tests/fixtures/track/mapped_sources/README.md) use published outlines of the Silverstone Grand Prix layout, Circuit de Monaco and Spa-Francorchamps, scaled to their published lap lengths. The simulator uses flat geometry, constant-width corridors and gates placed approximately on the timing straights.
 
-The named circuits in the results below refer to the original hand-drawn `*_simple.json` fixtures. The saved policies, lap times, and recordings refer to those exact geometries.
+The historical training and held-out runs used the original hand-drawn `*_simple.json` fixtures. [The frozen mapped-circuit benchmark](#frozen-mapped-circuit-benchmark) evaluates the six saved checkpoints on the corrected fixtures.
 
 ## First agent benchmark
 
@@ -246,3 +246,27 @@ The run collected 114,688 additional PPO steps and selected the 57,344-step chec
 | Spa | 80.369 | 80.475 | 80.691 | 80.998 | 81.561 | 81.901 | 86.873 |
 
 The seven-track policy was faster on Silverstone, Monaco, and Spa than the six-track checkpoint, and slower on the other four circuits. The final comparison holds out starting states across the seven training geometries.
+
+## Frozen mapped-circuit benchmark
+
+From `backend`, evaluate the six saved checkpoints and the M4.1 centreline controller on the corrected Silverstone, Monaco, and Spa fixtures.
+
+```bash
+uv run --locked --group training python scripts/evaluate_mapped_circuits.py
+```
+
+Each method uses the same 20 gate starts per circuit, seeds `230000`–`230019`, with the benchmark vehicle, a 0.1 s timestep, and a 900 s episode limit. The evaluator checks the checkpoint lineage and writes fixture and checkpoint hashes, per-trial results, and seed-`230000` replay trajectories under `data/rl/mapped_circuits/`.
+
+Every method completed **20/20 laps on each circuit**. All 420 episodes finished without a departure or timeout. The table shows mean completed-lap time in simulated seconds.
+
+| Method | Silverstone | Monaco | Spa-Francorchamps |
+| --- | ---: | ---: | ---: |
+| Original agent | 493.792 | 284.430 | 587.929 |
+| Three-track agent | 493.929 | 284.187 | 588.060 |
+| Four-track agent | 492.284 | 282.924 | 585.990 |
+| Five-track agent | 492.085 | 282.742 | 585.728 |
+| Six-track agent | 492.014 | 282.376 | 585.626 |
+| Seven-track agent | 491.886 | 282.217 | 585.492 |
+| Centreline baseline | **491.636** | **281.104** | **584.784** |
+
+The seven-track checkpoint led the saved agents on all three circuits. Its mean paired laps were 0.250 s, 1.113 s, and 0.708 s slower than the centreline baseline on Silverstone, Monaco, and Spa, respectively.

@@ -96,3 +96,9 @@ The named-circuit benchmark decisions below describe the original hand-drawn fix
 
 - **Derive Silverstone, Monaco, and Spa-Francorchamps from published circuit outlines.** The mapped corner sequences and relative distances correct the hand-drawn layouts. The 2D simulator uses synthetic widths and approximate timing gates.
 - **Give the mapped layouts new fixture IDs.** The original fixture hashes still identify the geometries used by the saved policies, benchmark results, and replays.
+
+## Frozen benchmark on the mapped circuits
+
+- **Evaluate all six saved PPO checkpoints on the three mapped layouts before retraining.** Checkpoint and fixture hashes tie the comparison to the exact policies and geometry used.
+- **Use 20 paired starts per circuit and allow 900 seconds per episode.** Seeds `230000`–`230019` give every method the same starts, and the longer limit accommodates the full-length laps at the existing vehicle's 12 m/s speed cap.
+- **Replay seed `230000` on a shared simulation clock at 20× playback.** The first paired trial provides a reproducible comparison, and the accelerated playback fits each full-length lap into 30 seconds or less.
