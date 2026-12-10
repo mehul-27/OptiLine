@@ -150,3 +150,23 @@ The Silverstone continuation ran for 81,920 additional PPO steps and selected th
 | Silverstone | 58.337 | 58.525 | 58.894 | 59.118 | 61.726 |
 
 Compared with the four-track checkpoint, the five-track policy improved on clover and Silverstone and was slightly slower on circle, oval, and ellipse. The five-track policy trained on all five geometries; the comparison holds out starting states.
+
+## Frozen Monaco benchmark
+
+The Monaco fixture is a 676 m clockwise schematic with an 8 m corridor. The evaluator verifies the four saved checkpoints and pairs their starts with the same M4.1 centreline baseline. From `backend`, with the four checkpoint runs in `data/rl`, run:
+
+```bash
+uv run --locked --group training python scripts/evaluate_monaco.py
+```
+
+The evaluator writes the paired results and the seed-`17000` replay trajectory to `data/rl/monaco/`.
+
+On the unseen schematic, all five methods completed 20/20 valid laps on paired seeds `17000`–`17019` before any Monaco training.
+
+| Method | Mean lap | Valid lap range |
+| --- | ---: | ---: |
+| Five-track agent | 60.498 s | 60.337–60.637 s |
+| Four-track agent | 60.688 s | 60.530–60.831 s |
+| Three-track agent | 61.027 s | 60.849–61.179 s |
+| Original agent | 61.251 s | 61.082–61.414 s |
+| Centreline baseline | 65.742 s | 65.622–65.891 s |

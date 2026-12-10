@@ -65,3 +65,9 @@
 - **Record one fixed start per track at each checkpoint.** This provides a consistent view of the saved policy and the fine-tuning stages on all five circuits.
 - **Publish source, fixtures, decisions, and benchmark summaries on GitHub `main`.** Generated policies, raw rollout logs, and media use the workspace data directory so the project history stays focused on reproducible inputs and results.
 - **Preserve benchmark fixture bytes in Git.** Checkpoint manifests fingerprint exact JSON bytes, so checkout line-ending conversions would change the recorded hashes.
+
+## Unseen Monaco benchmark
+
+- **Use a compact Monaco-inspired schematic.** The hairpin, tunnel approach, and harbour complex preserve the street circuit’s character within OptiLine’s fixed episode budget. [Formula 1 circuit guide](https://www.formula1.com/en/latest/article/circuit-guide-everything-you-need-to-know-about-the-circuit-de-monaco.vFsmfGHr6RWyLFtxi58wi)
+- **Freeze Monaco and verify all four checkpoint hashes before driving it.** Paired starts `17000`–`17019` and the existing centreline controller make the comparison repeatable before retraining.
+- **Replay seed `17000` on a shared simulation clock.** A preselected start lets viewers see the same lap conditions for all five methods.
