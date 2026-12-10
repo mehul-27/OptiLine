@@ -138,3 +138,15 @@ uv run --locked --group training python scripts/evaluate_five_track_retraining.p
 ```
 
 The new checkpoint, five-way comparison, and recording trajectories are generated in `data/rl/five_track_retraining/`.
+
+The Silverstone continuation ran for 81,920 additional PPO steps and selected the 40,960-step checkpoint using validation starts. All five methods completed 20/20 laps on each circuit using held-out paired seeds `16000`–`16019`. Mean valid lap times are in seconds.
+
+| Track | Five-track agent | Four-track agent | Three-track agent | Original agent | Centreline baseline |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Circle | 26.645 | 26.641 | 26.676 | 26.669 | 26.634 |
+| Oval | 33.819 | 33.786 | 33.815 | 33.840 | 34.043 |
+| Ellipse | 30.398 | 30.375 | 30.366 | 30.396 | 30.433 |
+| Clover | 39.125 | 39.172 | 39.284 | 39.386 | 40.353 |
+| Silverstone | 58.337 | 58.525 | 58.894 | 59.118 | 61.726 |
+
+Compared with the four-track checkpoint, the five-track policy improved on clover and Silverstone and was slightly slower on circle, oval, and ellipse. The five-track policy trained on all five geometries; the comparison holds out starting states.
