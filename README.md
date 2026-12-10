@@ -170,3 +170,27 @@ On the unseen schematic, all five methods completed 20/20 valid laps on paired s
 | Three-track agent | 61.027 s | 60.849–61.179 s |
 | Original agent | 61.251 s | 61.082–61.414 s |
 | Centreline baseline | 65.742 s | 65.622–65.891 s |
+
+## Six-track fine-tuning
+
+From `backend`, continue the verified five-track checkpoint with Monaco added and compare the result with all four saved policies and the baseline.
+
+```bash
+uv run --locked --group training python scripts/retrain_with_monaco.py
+uv run --locked --group training python scripts/evaluate_six_track_retraining.py
+```
+
+The six-track checkpoint, validation manifest, per-trial comparison, and recording trajectories are written to `data/rl/six_track_retraining/`.
+
+Validation selected the 98,304-step checkpoint. All six methods completed 20/20 laps on every circuit using paired seeds `18000`–`18019`. Mean valid lap times are in seconds.
+
+| Track | Six-track agent | Five-track agent | Four-track agent | Three-track agent | Original agent | Centreline baseline |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Circle | 26.675 | 26.667 | 26.663 | 26.697 | 26.691 | 26.652 |
+| Oval | 33.757 | 33.842 | 33.808 | 33.836 | 33.862 | 34.059 |
+| Ellipse | 30.377 | 30.419 | 30.396 | 30.387 | 30.417 | 30.446 |
+| Clover | 39.039 | 39.143 | 39.191 | 39.302 | 39.405 | 40.365 |
+| Silverstone | 58.226 | 58.359 | 58.550 | 58.917 | 59.141 | 61.743 |
+| Monaco | 60.414 | 60.548 | 60.736 | 61.075 | 61.300 | 65.792 |
+
+The six-track agent improved mean lap time on five circuits compared with the five-track checkpoint. Circle was 0.008 seconds slower. The comparison holds out starting states on the six training geometries.

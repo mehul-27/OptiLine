@@ -71,3 +71,9 @@
 - **Use a compact Monaco-inspired schematic.** The hairpin, tunnel approach, and harbour complex preserve the street circuit’s character within OptiLine’s fixed episode budget. [Formula 1 circuit guide](https://www.formula1.com/en/latest/article/circuit-guide-everything-you-need-to-know-about-the-circuit-de-monaco.vFsmfGHr6RWyLFtxi58wi)
 - **Freeze Monaco and verify all four checkpoint hashes before driving it.** Paired starts `17000`–`17019` and the existing centreline controller make the comparison repeatable before retraining.
 - **Replay seed `17000` on a shared simulation clock.** A preselected start lets viewers see the same lap conditions for all five methods.
+
+## Six-track fine-tuning
+
+- **Resume the five-track policy and add the frozen Monaco fixture.** Two rollout workers per track give Monaco equal exposure with the five existing circuits over 98,304 additional PPO steps.
+- **Select using 24 validation laps and compare on fresh paired starts.** Completion comes first and valid lap time breaks ties. All six methods use seeds `18000`–`18019` in the final comparison.
+- **Record each checkpoint from one common start per circuit.** The replay puts the pre-training policy and four fine-tuning stages in the same six-panel view.
