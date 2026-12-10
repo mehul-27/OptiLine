@@ -226,3 +226,17 @@ uv run --locked --group training python scripts/evaluate_seven_track_retraining.
 ```
 
 The selected checkpoint, validation manifest, per-trial comparison, and recorded checkpoint trajectories are written to `data/rl/seven_track_retraining/`.
+
+The run collected 114,688 additional PPO steps and selected the 57,344-step checkpoint on validation. All seven methods completed 20/20 laps on every circuit using paired seeds `200000`–`200019`. Mean valid lap times are in seconds.
+
+| Track | Seven-track agent | Six-track agent | Five-track agent | Four-track agent | Three-track agent | Original agent | Centreline baseline |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Circle | 26.682 | 26.641 | 26.633 | 26.629 | 26.664 | 26.657 | 26.598 |
+| Oval | 33.800 | 33.722 | 33.806 | 33.773 | 33.801 | 33.826 | 34.004 |
+| Ellipse | 30.401 | 30.342 | 30.385 | 30.362 | 30.354 | 30.383 | 30.397 |
+| Clover | 39.045 | 39.005 | 39.109 | 39.159 | 39.270 | 39.371 | 40.319 |
+| Silverstone | 58.080 | 58.198 | 58.336 | 58.524 | 58.894 | 59.117 | 61.695 |
+| Monaco | 60.294 | 60.387 | 60.525 | 60.713 | 61.051 | 61.273 | 65.741 |
+| Spa | 80.369 | 80.475 | 80.691 | 80.998 | 81.561 | 81.901 | 86.873 |
+
+The seven-track policy was faster on Silverstone, Monaco, and Spa than the six-track checkpoint, and slower on the other four circuits. The final comparison holds out starting states across the seven training geometries.
