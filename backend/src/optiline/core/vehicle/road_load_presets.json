@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "description": "Illustrative single-seater-style road-load presets; not measured team vehicle data.",
+  "model": "a_load = (Crr * mass * gravity + 0.5 * airDensity * Cd * frontalArea * speed^2) / mass",
+  "sources": [
+    {
+      "title": "NASA Glenn Research Center: Drag Equation",
+      "url": "https://www1.grc.nasa.gov/beginners-guide-to-aeronautics/drag-equation/",
+      "use": "Aerodynamic drag force relation: one half density times speed squared times Cd times reference area."
+    },
+    {
+      "title": "U.S. EPA: Coastdown road-load coefficients",
+      "url": "https://www.epa.gov/sites/default/files/2020-05/documents/sae-2020-01-1064-use-trans-data-isola-indiv-loss-coastdown-road-load-coeff.pdf",
+      "use": "Context for coastdown-based road-load modeling and separating aerodynamic and rolling losses."
+    }
+  ],
+  "presets": {
+    "standard": {
+      "schemaVersion": 1,
+      "massKg": 800.0,
+      "gravityMps2": 9.80665,
+      "airDensityKgM3": 1.225,
+      "dragCoefficient": 0.75,
+      "frontalAreaM2": 1.2,
+      "rollingResistanceCoefficient": 0.012
+    },
+    "low_drag": {
+      "schemaVersion": 1,
+      "massKg": 800.0,
+      "gravityMps2": 9.80665,
+      "airDensityKgM3": 1.225,
+      "dragCoefficient": 0.54,
+      "frontalAreaM2": 1.2,
+      "rollingResistanceCoefficient": 0.012
+    }
+  }
+}

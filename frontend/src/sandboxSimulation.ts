@@ -22,8 +22,19 @@ export interface SandboxFixture {
     maxAccelerationMps2: number;
     maxBrakingMps2: number;
   };
+  setups?: Record<string, RoadLoadConfig>;
   initialState: { x: number; y: number; heading: number; speed: number };
   golden?: unknown;
+}
+
+export interface RoadLoadConfig {
+  schemaVersion: 1;
+  massKg: number;
+  gravityMps2: number;
+  airDensityKgM3: number;
+  dragCoefficient: number;
+  frontalAreaM2: number;
+  rollingResistanceCoefficient: number;
 }
 
 export interface SandboxRun {
@@ -31,6 +42,7 @@ export interface SandboxRun {
   outcome: "lap_complete" | "off_track" | "time_limit";
   lapTime: number | null;
   speedCapMps: number;
+  setupId: string;
   frames: ReplayFrame[];
 }
 
@@ -231,6 +243,7 @@ function pointOnGate(point: Point, gate: [Point, Point], tangent: Point, length:
 async function simulateRun(
   fixture: SandboxFixture,
   speedCap: number,
+  setupId: string,
   index: 0 | 1,
   onProgress: (progress: SimulationProgress) => void,
 ): Promise<SandboxRun> {
@@ -247,6 +260,7 @@ async function simulateRun(
   const pathS = pathSamples.map((sample) => sample.s);
   const pathSpeed = buildSpeedProfile(fixture, speedCap);
   const vehicle = fixture.vehicle;
+  const roadLoad = roadLoadForSetup(fixture, setupId);
   const gate = fixture.track.gate.line;
   const gateDx = gate[1][0] - gate[0][0];
   const gateDy = gate[1][1] - gate[0][1];
@@ -286,12 +300,14 @@ async function simulateRun(
       - HEADING_GAIN * observedHeadingError
       - Math.atan2(LATERAL_GAIN_PER_S * observedOffset, Math.max(normalizedSpeed, 1));
     const steeringAction = Math.fround(Math.max(-1, Math.min(1, desiredSteering / vehicle.maxSteeringAngleRad)));
-    const acceleration = SPEED_GAIN_PER_S * (targetSpeed - normalizedSpeed);
+    const acceleration = SPEED_GAIN_PER_S * (targetSpeed - normalizedSpeed)
+      + roadLoadAcceleration(targetSpeed, roadLoad);
     const accelLimit = acceleration >= 0 ? vehicle.maxAccelerationMps2 : vehicle.maxBrakingMps2;
     const longitudinalAction = Math.fround(Math.max(-1, Math.min(1, acceleration / accelLimit)));
     const steering = steeringAction * vehicle.maxSteeringAngleRad;
-    const appliedAcceleration = longitudinalAction * accelLimit;
-    const speed = Math.min(speedCap, Math.max(0, state.speed + appliedAcceleration * fixture.dtS));
+    const commandedAcceleration = longitudinalAction * accelLimit;
+    const longitudinalLoad = roadLoadAcceleration(state.speed, roadLoad);
+    const speed = Math.min(speedCap, Math.max(0, state.speed + (commandedAcceleration - longitudinalLoad) * fixture.dtS));
     const heading = wrapAngle(state.heading + (speed / vehicle.wheelbaseM) * Math.tan(steering) * fixture.dtS);
     const next: State = {
       x: state.x + speed * Math.cos(heading) * fixture.dtS,
@@ -333,12 +349,48 @@ async function simulateRun(
   }
   onProgress({ index, fraction: 1 });
   return {
-    label: `Centreline baseline · ${speedCap} m/s cap`,
+    label: `Centreline baseline · ${speedCap} m/s · ${setupId}`,
     outcome,
     lapTime,
     speedCapMps: speedCap,
+    setupId,
     frames,
   };
+}
+
+function roadLoadForSetup(fixture: SandboxFixture, setupId: string): RoadLoadConfig | undefined {
+  const config = fixture.setups?.[setupId];
+  if (!config) {
+    if (!fixture.setups && setupId === "standard") return undefined;
+    throw new Error(`Unknown road-load setup: ${setupId}`);
+  }
+  const values = [
+    config.massKg,
+    config.gravityMps2,
+    config.airDensityKgM3,
+    config.dragCoefficient,
+    config.frontalAreaM2,
+    config.rollingResistanceCoefficient,
+  ];
+  if (config.schemaVersion !== 1
+    || values.some((value) => !Number.isFinite(value))
+    || !(config.massKg > 0)
+    || !(config.gravityMps2 > 0)
+    || !(config.airDensityKgM3 > 0)
+    || !(config.dragCoefficient >= 0)
+    || !(config.frontalAreaM2 > 0)
+    || !(config.rollingResistanceCoefficient >= 0)) {
+    throw new Error(`Invalid road-load setup: ${setupId}`);
+  }
+  return config;
+}
+
+function roadLoadAcceleration(speedMps: number, config: RoadLoadConfig | undefined): number {
+  if (!config || speedMps <= 0) return 0;
+  const aerodynamicForceN = 0.5 * config.airDensityKgM3 * config.dragCoefficient
+    * config.frontalAreaM2 * speedMps ** 2;
+  const rollingResistanceN = config.rollingResistanceCoefficient * config.massKg * config.gravityMps2;
+  return (aerodynamicForceN + rollingResistanceN) / config.massKg;
 }
 
 function observationFeatures(
@@ -389,11 +441,12 @@ export async function simulateBaselineCaps(
   fixture: SandboxFixture,
   caps: [number, number],
   onProgress: (progress: SimulationProgress) => void,
+  setupIds: [string, string] = ["standard", "standard"],
 ): Promise<[SandboxRun, SandboxRun]> {
   if (fixture.schemaVersion !== 1) throw new Error("Unsupported sandbox fixture schema");
   if (fixture.centerline.points.length !== fixture.centerline.curvature.length) throw new Error("Centerline curvature length mismatch");
   if (fixture.baselinePath.samples.length < 4) throw new Error("Baseline path is missing");
-  const first = await simulateRun(fixture, caps[0], 0, onProgress);
-  const second = await simulateRun(fixture, caps[1], 1, onProgress);
+  const first = await simulateRun(fixture, caps[0], setupIds[0], 0, onProgress);
+  const second = await simulateRun(fixture, caps[1], setupIds[1], 1, onProgress);
   return [first, second];
 }

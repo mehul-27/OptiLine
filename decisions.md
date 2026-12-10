@@ -120,3 +120,8 @@ The named-circuit benchmark decisions below describe the original hand-drawn fix
 - **Run paired speed-cap experiments with the existing kinematic baseline.** Using one circuit, one start state, and one adjustable parameter makes each lap comparison reproducible.
 - **Run the simulator in a Web Worker and reuse the replay player for the results.** Both laps are generated on the visitor's device and share the same playback clock.
 - **Verify the browser implementation against Python at 12, 20, and 32 m/s.** The parity checks cover poses, progress, lap timing, and terminal outcomes before the browser model is extended.
+
+## Sandbox road load and drag presets
+
+- **Add drag and rolling resistance to the live sandbox vehicle and compensate for them in the controller.** This makes steady-speed throttle a consequence of the simulation, and preserves the saved zero-road-load benchmarks.
+- **Compare standard and low drag at the same speed cap.** The presets isolate aerodynamic drag from the other vehicle settings. Their coefficients are illustrative, with tyre grip and downforce calibration to follow.

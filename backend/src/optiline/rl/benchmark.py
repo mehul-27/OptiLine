@@ -19,6 +19,7 @@ from optiline.core.planning.path import build_baseline_path
 from optiline.core.planning.speed_profile import build_speed_profile
 from optiline.core.track.schema import Track
 from optiline.core.vehicle.config import VEHICLE_SCHEMA_VERSION, VehicleConfig
+from optiline.core.vehicle.road_load import RoadLoadConfig
 from optiline.core.vehicle.state import VehicleState
 from optiline.rl.env import DrivingEnv
 
@@ -91,8 +92,15 @@ def benchmark_start(track: Track, seed: int) -> VehicleState:
 class CentrelineController:
     """Feedback controller using the M4.1 centreline and planned speed profile."""
 
-    def __init__(self, track: Track, vehicle: VehicleConfig) -> None:
+    def __init__(
+        self,
+        track: Track,
+        vehicle: VehicleConfig,
+        *,
+        road_load: RoadLoadConfig | None = None,
+    ) -> None:
         self._vehicle = vehicle
+        self._road_load = road_load
         self._path = build_baseline_path(track, sample_count=_PATH_SAMPLE_COUNT)
         limits = PlanningLimits(
             schema_version=PLANNING_SCHEMA_VERSION,
@@ -140,6 +148,8 @@ class CentrelineController:
         )
 
         acceleration = _SPEED_GAIN_PER_S * (target_speed - speed_mps)
+        if self._road_load is not None:
+            acceleration += self._road_load.resistance_acceleration_mps2(target_speed)
         acceleration_limit = (
             self._vehicle.max_acceleration_mps2
             if acceleration >= 0.0

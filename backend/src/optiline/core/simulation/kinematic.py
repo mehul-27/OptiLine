@@ -6,6 +6,7 @@ import math
 from collections.abc import Iterable
 
 from optiline.core.vehicle.config import VehicleConfig
+from optiline.core.vehicle.road_load import RoadLoadConfig
 from optiline.core.vehicle.state import VehicleControl, VehicleState
 
 
@@ -27,19 +28,23 @@ def step_kinematic_bicycle(
     control: VehicleControl,
     config: VehicleConfig,
     dt_s: float,
+    *,
+    road_load: RoadLoadConfig | None = None,
 ) -> VehicleState:
     """Advance a rear-axle kinematic bicycle by one fixed timestep.
 
     The semi-implicit update is::
 
-        v_next = clamp(v + a * dt, 0, v_max)
+        v_next = clamp(v + (a - a_road_load) * dt, 0, v_max)
         heading_next = wrap(heading + v_next / wheelbase * tan(steering) * dt)
         x_next = x + v_next * cos(heading_next) * dt
         y_next = y + v_next * sin(heading_next) * dt
 
     This is an explicit, first-order integration. Steering is an instantaneous
-    angle, not a steering-rate state. Reverse motion, tyre forces and actuator
-    dynamics are outside this model.
+    angle, not a steering-rate state. Optional road load subtracts a
+    speed-dependent resistance from the commanded acceleration, with zero
+    resistance at rest. The non-negative speed clamp prevents reverse motion;
+    tyre forces and actuator dynamics are outside this model.
     """
 
     _validate_timestep(dt_s)
@@ -53,9 +58,13 @@ def step_kinematic_bicycle(
     if control.longitudinal_acceleration_mps2 < -config.max_braking_mps2:
         raise ValueError("longitudinal acceleration exceeds vehicle braking limit")
 
+    acceleration = control.longitudinal_acceleration_mps2
+    if road_load is not None:
+        acceleration -= road_load.resistance_acceleration_mps2(state.speed_mps)
+
     speed_next = min(
         max(
-            state.speed_mps + control.longitudinal_acceleration_mps2 * dt_s,
+            state.speed_mps + acceleration * dt_s,
             0.0,
         ),
         config.max_speed_mps,
@@ -80,6 +89,8 @@ def run_fixed_steps(
     controls: Iterable[VehicleControl],
     config: VehicleConfig,
     dt_s: float,
+    *,
+    road_load: RoadLoadConfig | None = None,
 ) -> tuple[VehicleState, ...]:
     """Run a fixed-step sequence and return the initial state plus each result."""
 
@@ -87,6 +98,6 @@ def run_fixed_steps(
     states = [initial_state]
     state = initial_state
     for control in controls:
-        state = step_kinematic_bicycle(state, control, config, dt_s)
+        state = step_kinematic_bicycle(state, control, config, dt_s, road_load=road_load)
         states.append(state)
     return tuple(states)

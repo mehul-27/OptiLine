@@ -106,7 +106,7 @@ h2 { font: 800 clamp(22px, 2.4vw, 31px)/1.12 var(--display); letter-spacing: -.0
   display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 12px;
   color: var(--muted); font: 600 10px var(--mono); text-transform: uppercase; letter-spacing: .05em;
 }
-.telemetry-run select { min-height: 32px; }
+.telemetry-run select { min-height: 32px; min-width: 0; max-width: 66%; }
 .stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; background: #504d47; }
 .stats div { display: grid; gap: 5px; min-width: 0; background: var(--carbon); color: var(--paper); padding: 11px 12px; }
 .stats span { font: 500 10px var(--mono); text-transform: uppercase; color: #ded0ba; letter-spacing: .1em; }
@@ -174,6 +174,7 @@ meter::-moz-meter-bar { background: var(--signal); }
 }
 
 .sandbox-actions { display: flex; gap: 8px; }
+.sandbox-controls { flex-wrap: wrap; }
 .run-button, .cancel-run {
   min-height: 38px; border: 1px solid var(--ink); background: var(--paper);
   padding: 7px 14px; color: var(--ink); font: 700 11px var(--mono); text-transform: uppercase;
@@ -195,7 +196,8 @@ meter::-moz-meter-bar { background: var(--signal); }
 .result-card { border-left: 5px solid var(--red-dark); padding: 10px 13px 12px; min-width: 0; }
 .result-card.alternate { border-left-color: #326989; box-shadow: -2px 0 var(--ink); }
 .result-card h2 { font: 700 12px var(--mono); letter-spacing: 0; }
-.result-card dl { margin: 9px 0 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.result-card h2 span { color: var(--muted); font-weight: 500; margin-left: 6px; }
+.result-card dl { margin: 9px 0 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 .result-card dt { font: 500 10px var(--mono); text-transform: uppercase; color: var(--muted); }
 .result-card dd { font: 700 clamp(12px, 1.6vw, 19px) var(--mono); margin: 4px 0 0; }
 

@@ -11,28 +11,56 @@ function close(actual, expected, tolerance, label) {
   assert.ok(Math.abs(actual - expected) <= tolerance, `${label}: ${actual} vs ${expected}`);
 }
 
-test("Silverstone runs match the independently generated Python reference", async () => {
-  const trials = await simulateBaselineCaps(fixture, [12, 32], () => {});
-  const [middle] = await simulateBaselineCaps(fixture, [20, 20], () => {});
-  for (const run of [...trials, middle]) {
-    const cap = run.speedCapMps;
-    const reference = fixture.golden.baselineByCap[cap];
-    assert.equal(run.outcome, reference.termination, `${cap} m/s outcome`);
-    close(run.lapTime, reference.lapTimeS, 0.001, `${cap} m/s lap time`);
-    assert.equal(run.frames.length - 1, reference.steps, `${cap} m/s step count`);
-    for (const sample of reference.snapshots) {
-      const [time, x, y, heading, speed, , , progress] = run.frames[sample.step];
-      const label = `${cap} m/s, step ${sample.step}`;
-      close(time, sample.elapsedS, 1e-9, `${label} clock`);
-      close(x, sample.state.x, 0.01, `${label} x`);
-      close(y, sample.state.y, 0.01, `${label} y`);
-      close(heading, sample.state.heading, 0.0001, `${label} heading`);
-      close(speed, sample.state.speed, 0.005, `${label} speed`);
-      close(progress, sample.progressM, 0.01, `${label} progress`);
-    }
-    assert.equal(run.frames[0][5], 0);
-    assert.equal(run.frames[0][6], 0);
-    assert.ok(run.frames.every((frame) => frame[5] * frame[6] === 0));
+function assertReference(run, reference) {
+  const cap = run.speedCapMps;
+  assert.equal(run.outcome, reference.termination, `${cap} m/s outcome`);
+  close(run.lapTime, reference.lapTimeS, 0.001, `${cap} m/s lap time`);
+  assert.equal(run.frames.length - 1, reference.steps, `${cap} m/s step count`);
+  for (const sample of reference.snapshots) {
+    const [time, x, y, heading, speed, , , progress] = run.frames[sample.step];
+    const label = `${cap} m/s, step ${sample.step}`;
+    close(time, sample.elapsedS, 1e-9, `${label} clock`);
+    close(x, sample.state.x, 0.01, `${label} x`);
+    close(y, sample.state.y, 0.01, `${label} y`);
+    close(heading, sample.state.heading, 0.0001, `${label} heading`);
+    close(speed, sample.state.speed, 0.005, `${label} speed`);
+    close(progress, sample.progressM, 0.01, `${label} progress`);
+  }
+  assert.equal(run.frames[0][5], 0);
+  assert.equal(run.frames[0][6], 0);
+  assert.ok(run.frames.every((frame) => frame[5] * frame[6] === 0));
+}
+
+function steadyThrottle(run) {
+  const atCap = run.frames.find((frame) => frame[0] > 60 && frame[4] === run.speedCapMps);
+  assert.ok(atCap, "controller settled at the speed cap");
+  assert.equal(atCap[6], 0);
+  return atCap[5];
+}
+
+test("Silverstone road-load runs match Python and use throttle at a steady cap", async () => {
+  const [slow, fast] = await simulateBaselineCaps(fixture, [12, 32], () => {});
+  const [middle, lowDrag] = await simulateBaselineCaps(fixture, [20, 32], () => {}, ["standard", "low_drag"]);
+  const reference = fixture.golden.roadLoadBySetup;
+  for (const run of [slow, middle, fast]) {
+    assertReference(run, reference.standard[run.speedCapMps]);
+  }
+  assertReference(lowDrag, reference.low_drag[32]);
+
+  const standard = fixture.setups.standard;
+  const referenceLoad = (0.5 * standard.airDensityKgM3 * standard.dragCoefficient
+    * standard.frontalAreaM2 * 12 ** 2) / standard.massKg
+    + standard.rollingResistanceCoefficient * standard.gravityMps2;
+  close(steadyThrottle(slow), referenceLoad / fixture.vehicle.maxAccelerationMps2, 0.001, "12 m/s holding throttle");
+  assert.ok(steadyThrottle(fast) > steadyThrottle(lowDrag), "lower drag needs less throttle at the same speed");
+});
+
+test("legacy fixtures retain the zero-road-load benchmark", async () => {
+  const { setups, ...legacyFixture } = fixture;
+  const [slow, fast] = await simulateBaselineCaps(legacyFixture, [12, 32], () => {});
+  for (const run of [slow, fast]) {
+    assertReference(run, fixture.golden.baselineByCap[run.speedCapMps]);
+    assert.equal(steadyThrottle(run), 0);
   }
 });
 

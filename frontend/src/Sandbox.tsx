@@ -17,20 +17,28 @@ type Task = { worker: Worker; request: AbortController };
 type Comparison = { replay: Replay; runs: [Run, Run]; id: number };
 
 const caps = [12, 16, 20, 24, 28, 32];
+const dragSetups = { standard: "Standard drag", low_drag: "Low drag" } as const;
+type DragSetup = keyof typeof dragSetups;
 const fixtureUrl = `${import.meta.env.BASE_URL}sandbox/silverstone.json`;
 
 function metrics(run: Run, dt: number) {
   const peakSpeed = Math.max(...run.frames.map((frame) => frame[4])) * 3.6;
   const brakeTime = run.frames.filter((frame) => frame[6] >= 0.05).length * dt;
+  const atCap = run.frames.filter((frame) => frame[4] >= run.speedCapMps - 0.005);
+  const capThrottle = atCap.length
+    ? 100 * atCap.reduce((sum, frame) => sum + frame[5], 0) / atCap.length
+    : null;
   const result = run.lapTime !== null
     ? `${run.lapTime.toFixed(3)} s`
     : run.outcome === "off_track" ? "Off track" : "Time limit";
-  return { peakSpeed, brakeTime, result };
+  return { peakSpeed, brakeTime, capThrottle, result };
 }
 
 export function Sandbox() {
   const [capA, setCapA] = useState(12);
   const [capB, setCapB] = useState(32);
+  const [setupA, setSetupA] = useState<DragSetup>("standard");
+  const [setupB, setSetupB] = useState<DragSetup>("standard");
   const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState("");
   const [result, setResult] = useState<Comparison | null>(null);
@@ -82,8 +90,8 @@ export function Sandbox() {
           setError(data.message);
           return;
         }
-        const a = { ...data.runs[0], label: `A · ${capA} m/s` };
-        const b = { ...data.runs[1], label: `B · ${capB} m/s` };
+        const a = { ...data.runs[0], label: `A · ${capA} m/s`, setupLabel: dragSetups[setupA] };
+        const b = { ...data.runs[1], label: `B · ${capB} m/s`, setupLabel: dragSetups[setupB] };
         setResult({
           id: ++sequence.current,
           runs: [a, b],
@@ -94,7 +102,7 @@ export function Sandbox() {
           },
         });
       };
-      worker.postMessage({ type: "simulate", fixture, caps: [capA, capB] });
+      worker.postMessage({ type: "simulate", fixture, caps: [capA, capB], setupIds: [setupA, setupB] });
     } catch (reason) {
       if (request.signal.aborted) return;
       endTask();
@@ -110,7 +118,7 @@ export function Sandbox() {
           <div className="eyebrow"><span className="checker" aria-hidden="true" /> Silverstone test session</div>
           <h1>Live <em>Sandbox.</em></h1>
         </div>
-        <div className="session-meta"><span>Model <strong>Kinematic bicycle</strong></span><span>Controller <strong>Centreline</strong></span></div>
+        <div className="session-meta"><span>Model <strong>Kinematic + road load</strong></span><span>Controller <strong>Centreline</strong></span></div>
       </div>
       <form className="selectors sandbox-controls" onSubmit={simulate}>
         <label>Run A speed cap
@@ -118,9 +126,19 @@ export function Sandbox() {
             {caps.map((cap) => <option key={cap} value={cap}>{cap} m/s</option>)}
           </select>
         </label>
+        <label>Run A drag preset
+          <select value={setupA} disabled={progress !== null} onChange={(event) => setSetupA(event.target.value as DragSetup)}>
+            {Object.entries(dragSetups).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          </select>
+        </label>
         <label>Run B speed cap
           <select value={capB} disabled={progress !== null} onChange={(event) => setCapB(Number(event.target.value))}>
             {caps.map((cap) => <option key={cap} value={cap}>{cap} m/s</option>)}
+          </select>
+        </label>
+        <label>Run B drag preset
+          <select value={setupB} disabled={progress !== null} onChange={(event) => setSetupB(event.target.value as DragSetup)}>
+            {Object.entries(dragSetups).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select>
         </label>
         <div className="sandbox-actions">
@@ -136,14 +154,15 @@ export function Sandbox() {
       {result ? <>
         <div className="comparison-results" aria-label="Lap comparison results">
           {result.runs.map((run, index) => {
-            const { peakSpeed, brakeTime, result: lapResult } = metrics(run, result.replay.dt);
+            const { peakSpeed, brakeTime, capThrottle, result: lapResult } = metrics(run, result.replay.dt);
             return (
               <section className={`result-card ${index === 1 ? "alternate" : ""}`} key={run.label}>
-                <h2>{run.label}</h2>
+                <h2>{run.label} <span>{run.setupLabel}</span></h2>
                 <dl>
                   <div><dt>Lap result</dt><dd>{lapResult}</dd></div>
                   <div><dt>Peak speed</dt><dd>{peakSpeed.toFixed(1)} km/h</dd></div>
                   <div><dt>Braking ≥ 5%</dt><dd>{brakeTime.toFixed(1)} s</dd></div>
+                  <div><dt>At-cap throttle</dt><dd>{capThrottle === null ? "—" : `${capThrottle.toFixed(1)}%`}</dd></div>
                 </dl>
               </section>
             );
@@ -151,7 +170,7 @@ export function Sandbox() {
         </div>
         <ReplayPlayer key={result.id} replay={result.replay} run={result.runs[0]} comparison={result.runs[1]} />
       </> : progress === null && !error && (
-        <div className="load-state"><p>Choose two speed caps and run the same Silverstone start.</p></div>
+        <div className="load-state"><p>Choose speed caps and drag presets for the same Silverstone start.</p></div>
       )}
       <footer className="page-footer">OptiLine simulation <span>Seed 230000 · 0.1 s timestep</span></footer>
     </main>

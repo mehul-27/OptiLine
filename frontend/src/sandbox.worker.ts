@@ -4,6 +4,7 @@ interface SimulateRequest {
   type: "simulate";
   fixture: SandboxFixture;
   caps: [number, number];
+  setupIds?: [string, string];
 }
 
 type WorkerResponse =
@@ -18,7 +19,7 @@ self.onmessage = async (event: MessageEvent<SimulateRequest>) => {
   try {
     const runs = await simulateBaselineCaps(request.fixture, request.caps, (progress) => {
       self.postMessage({ type: "progress", ...progress } satisfies WorkerResponse);
-    });
+    }, request.setupIds);
     self.postMessage({ type: "result", runs } satisfies WorkerResponse);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Simulation failed";

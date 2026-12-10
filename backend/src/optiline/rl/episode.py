@@ -15,6 +15,7 @@ from optiline.core.track.geometry import FloatArray, project_point_to_closed_pol
 from optiline.core.track.schema import Point2D, Track
 from optiline.core.track.validation import validate_track
 from optiline.core.vehicle.config import VehicleConfig
+from optiline.core.vehicle.road_load import RoadLoadConfig
 from optiline.core.vehicle.state import VehicleControl, VehicleState
 
 Crossing = Literal["forward", "reverse"]
@@ -53,6 +54,7 @@ class DrivingEpisode:
         *,
         dt_s: float = 0.05,
         max_steps: int = 10_000,
+        road_load: RoadLoadConfig | None = None,
     ) -> None:
         if not math.isfinite(dt_s) or dt_s <= 0.0:
             raise ValueError("dt_s must be finite and positive")
@@ -65,6 +67,7 @@ class DrivingEpisode:
             raise ValueError(f"track is not simulation-ready: {codes}")
 
         self._vehicle = vehicle
+        self._road_load = road_load
         self._dt_s = dt_s
         self._max_steps = max_steps
         self._centreline = report.summary.centerline
@@ -121,7 +124,13 @@ class DrivingEpisode:
         if previous.termination is not None:
             raise RuntimeError("reset the episode before stepping after termination")
 
-        state = step_kinematic_bicycle(previous.state, control, self._vehicle, self._dt_s)
+        state = step_kinematic_bicycle(
+            previous.state,
+            control,
+            self._vehicle,
+            self._dt_s,
+            road_load=self._road_load,
+        )
         start = (previous.state.x_m, previous.state.y_m)
         end = (state.x_m, state.y_m)
         self._steps += 1

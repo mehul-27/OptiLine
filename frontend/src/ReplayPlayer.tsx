@@ -8,6 +8,7 @@ export type Run = {
   outcome: string;
   lapTime: number | null;
   speedCapMps: number;
+  setupLabel?: string;
   frames: Frame[];
 };
 export type Replay = {
@@ -193,6 +194,7 @@ export function ReplayPlayer({ replay, run, comparison }: { replay: Replay; run:
   const outcome = activeRun.outcome === "lap_complete" ? "Lap complete" : activeRun.outcome === "off_track" ? "Off track" : "Time limit";
   const distance = Math.max(0, frame[7]) / 1000;
   const coastingAtCap = !finished && frame[4] >= activeRun.speedCapMps - 0.005 && frame[5] === 0 && frame[6] === 0;
+  const holdingCap = !finished && activeRun.setupLabel && frame[4] >= activeRun.speedCapMps - 0.005 && frame[5] > 0;
   const playingLabel = playing ? "Pause" : "Play";
   return (
     <section className="workbench" aria-label="Replay player">
@@ -211,8 +213,8 @@ export function ReplayPlayer({ replay, run, comparison }: { replay: Replay; run:
               <label className="telemetry-run">
                 Show telemetry for
                 <select value={focus} onChange={(event) => setFocus(event.target.value)}>
-                  <option value="a">{run.label}</option>
-                  <option value="b">{comparison.label}</option>
+                  <option value="a">{run.label}{run.setupLabel && ` · ${run.setupLabel}`}</option>
+                  <option value="b">{comparison.label}{comparison.setupLabel && ` · ${comparison.setupLabel}`}</option>
                 </select>
               </label>
             )}
@@ -225,6 +227,7 @@ export function ReplayPlayer({ replay, run, comparison }: { replay: Replay; run:
               <Pedal label="Brake" value={frame[6]} kind="brake" />
             </div>
             {coastingAtCap && <p className="pedal-note">At the speed cap · zero pedal input</p>}
+            {holdingCap && <p className="pedal-note">Holding the speed cap with throttle</p>}
             <SpeedTrace run={activeRun} time={time} duration={duration} />
             <div className="telemetry-title">Pedal commands <span>0–100%</span></div>
             <PedalTrace frames={activeRun.frames} time={time} duration={duration} />

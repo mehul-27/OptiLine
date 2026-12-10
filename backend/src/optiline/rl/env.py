@@ -12,6 +12,7 @@ from numpy.typing import NDArray
 
 from optiline.core.track.schema import Track
 from optiline.core.vehicle.config import VehicleConfig
+from optiline.core.vehicle.road_load import RoadLoadConfig
 from optiline.core.vehicle.state import VehicleControl, VehicleState
 from optiline.rl.episode import DrivingEpisode, EpisodeStep
 
@@ -40,8 +41,15 @@ class DrivingEnv(Env[Float32Array, Float32Array]):
         *,
         dt_s: float = 0.05,
         max_steps: int = 10_000,
+        road_load: RoadLoadConfig | None = None,
     ) -> None:
-        self._episode = DrivingEpisode(track, vehicle, dt_s=dt_s, max_steps=max_steps)
+        self._episode = DrivingEpisode(
+            track,
+            vehicle,
+            dt_s=dt_s,
+            max_steps=max_steps,
+            road_load=road_load,
+        )
         self._vehicle = vehicle
         self._step_cost = _TIME_BUDGET_COST / max_steps
         self._needs_reset = True
