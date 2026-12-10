@@ -2,7 +2,7 @@
 
 OptiLine is a browser-based 2D vehicle-dynamics and racing-line optimisation simulator. It combines track authoring and calibration, deterministic vehicle simulation, racing-line optimisation, and reinforcement-learning experiments.
 
-The backend implements track geometry, kinematic and dynamic vehicle models, racing-line optimisation, headless driving episodes, and a Gymnasium environment. The first RL benchmark trains and evaluates a shared policy on the circle and oval fixtures. The browser UI and API remain pending.
+The backend implements track geometry, vehicle dynamics, racing-line optimisation, headless driving episodes, and a Gymnasium environment. The browser replay viewer displays recorded vehicle motion and pedal commands on the corrected circuits.
 
 ## Documentation
 
@@ -14,7 +14,7 @@ The backend implements track geometry, kinematic and dynamic vehicle models, rac
 ## Prerequisites
 
 - Python 3.12, managed with [uv](https://docs.astral.sh/uv/)
-- Node.js 22 and npm for the future frontend
+- Node.js 22.12 or newer and npm for the replay viewer
 
 ## Backend setup
 
@@ -34,19 +34,23 @@ uv run mypy src
 
 Apply formatting with `uv run ruff format .`.
 
-## Planned commands
-
-These become available as the relevant milestones are implemented:
+## Replay viewer
 
 ```bash
-# API
-uv run uvicorn optiline.api.app:app --reload --port 8000
-
-# Frontend
 cd frontend
 npm ci
 npm run dev
 ```
+
+Open the local URL printed by Vite. Select a corrected circuit and choose the saved seven-track PPO agent, the 12 m/s baseline, or the 32 m/s baseline. Play pauses and resumes, Stop pauses and resets to the start, and Rewind returns to the start at the current play state. The scrubber controls both the car and the accelerator and brake readouts.
+
+The viewer ships seed-`230000` recordings and reads them directly in the browser. To regenerate them with the saved seven-track checkpoint and its training manifest, run from `backend`:
+
+```bash
+uv run --locked --group training python scripts/export_ui_replays.py
+```
+
+Each frame records the pose and speed at its timestamp. The pedal values show the normalized commands applied during the preceding 0.1 s interval. Run `npm run build` from `frontend` to type-check and build the static site.
 
 ## Repository layout
 
@@ -63,7 +67,7 @@ backend/src/optiline/core/planning/
                     geometric racing-line optimiser
 backend/src/optiline/rl/
                     Headless episodes and Gymnasium environment
-frontend/           React + TypeScript editor (M1.2+)
+frontend/           React + TypeScript replay viewer
 DEPENDENCIES.md     Dependency and licence register
 PROJECT_BLUEPRINT.md
 decisions.md
@@ -76,7 +80,7 @@ Read `PROJECT_BLUEPRINT.md` before changing architecture. Implement only the cur
 
 ## Status
 
-M1.1 covers the versioned track schema, known-distance calibration, core geometry validation and analytic fixtures. It supports corridors whose derived nearest-point centerline is continuous; detected centerline discontinuities are not simulation-ready. M2.1 adds a deterministic, configuration-driven rear-axle kinematic bicycle. M3.1 adds a six-state rear-axle dynamic single-track model with linear cornering stiffness, a smooth low-speed kinematic/dynamic blend, and both RK4 and semi-implicit Euler integration; RK4 is selected for accuracy. The dynamic state uses rear-axle velocities; its longitudinal control is an acceleration-equivalent force command, not a realised acceleration. M4.1 adds a validated-centreline baseline path, arc-length/curvature data, a configurable planning-limit contract, a cyclic forward/backward flying-lap speed profile, deterministic lap timing and an independent corridor/feasibility validator. The initial `4.0 m/s^2` lateral limit is illustrative, not a tyre-grip prediction. M4.2 adds a periodic B-spline lateral-offset racing line, boundary-constrained minimum-curvature SLSQP optimisation, M4.1 speed-profile reuse, independent racing-line validation and deterministic baseline fallback. M4.3 adds a selectable direct lap-time objective that evaluates candidates through the unchanged M4.1 speed profile; `curvature_energy` remains the default objective, preserving M4.2 behaviour. A candidate is selected only if independently feasible and at least `0.01 s` faster under the M4.1 assumptions, using a configurable reporting threshold; direct lap-time optimisation is local and not a global minimum-lap-time claim. Nonlinear tyres, load transfer, aerodynamics, global minimum-lap-time optimisation and UI are not implemented. No licence has been selected yet.
+M1.1 covers the versioned track schema, known-distance calibration, core geometry validation and analytic fixtures. It supports corridors whose derived nearest-point centerline is continuous; detected centerline discontinuities are not simulation-ready. M2.1 adds a deterministic, configuration-driven rear-axle kinematic bicycle. M3.1 adds a six-state rear-axle dynamic single-track model with linear cornering stiffness, a smooth low-speed kinematic/dynamic blend, and both RK4 and semi-implicit Euler integration; RK4 is selected for accuracy. The dynamic state uses rear-axle velocities; its longitudinal control is an acceleration-equivalent force command, not a realised acceleration. M4.1 adds a validated-centreline baseline path, arc-length/curvature data, a configurable planning-limit contract, a cyclic forward/backward flying-lap speed profile, deterministic lap timing and an independent corridor/feasibility validator. The initial `4.0 m/s^2` lateral limit is illustrative, not a tyre-grip prediction. M4.2 adds a periodic B-spline lateral-offset racing line, boundary-constrained minimum-curvature SLSQP optimisation, M4.1 speed-profile reuse, independent racing-line validation and deterministic baseline fallback. M4.3 adds a selectable direct lap-time objective that evaluates candidates through the unchanged M4.1 speed profile; `curvature_energy` remains the default objective, preserving M4.2 behaviour. A candidate is selected only if independently feasible and at least `0.01 s` faster under the M4.1 assumptions, using a configurable reporting threshold; direct lap-time optimisation is local and not a global minimum-lap-time claim. Nonlinear tyres, load transfer, aerodynamics, global minimum-lap-time optimisation and the track editor remain planned. No licence has been selected yet.
 
 ## Gymnasium environment
 

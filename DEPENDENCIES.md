@@ -20,6 +20,9 @@
 | Stable-Baselines3 | 2.9.2 | MIT | Optional initial RL algorithms | M6.3 |
 | PyTorch (CPU) | 2.15.0 | BSD-3-Clause | CPU tensor backend for the optional Stable-Baselines3 training group | M6.3 |
 | types-shapely | 2.1.0.20261030 | Apache-2.0 | Typing stubs for Shapely under strict mypy | M1.1 (dev only) |
+| React / React DOM | 19.3.1 | MIT | Replay controls and telemetry display | M5 |
+| TypeScript / Vite | 7.0.2 / 8.4.2 | Apache-2.0 / MIT | Type checking and static replay build | M5 (dev only) |
+| React / React DOM type definitions | 19.3.3 / 19.3.0 | MIT | Replay viewer type checking | M5 (dev only) |
 
 M2.1 and M3.1 add no new dependency. The kinematic and dynamic bicycle models use the Python standard library and the existing Pydantic configuration layer. M4.1 added no dependency; baseline planning uses the existing NumPy, Pydantic and Shapely stack. M4.2 adds SciPy 1.18.1 for periodic spline interpolation and constrained geometric optimization. M4.3 adds no dependency; it uses the same SciPy optimization stack and the M4.1 speed-profile pipeline. M6.2 adds Gymnasium 1.4.0 for its standard environment API and action/observation spaces. The headless episode itself remains usable without importing Gymnasium. M6.3 uses Stable-Baselines3 and CPU-only PyTorch in the optional `training` group for PPO fine-tuning.
 
@@ -28,7 +31,6 @@ M2.1 and M3.1 add no new dependency. The kinematic and dynamic bicycle models us
 | Dependency | Intended milestone | Licence | Purpose | Reason for deferral |
 |---|---|---|---|---|
 | FastAPI + uvicorn | M1.2/M5 | MIT / BSD-3-Clause | HTTP API | No API boundary in M1.1 |
-| React + TypeScript + Vite | M1.2/M5 | MIT / Apache-2.0 / MIT | Frontend editor and telemetry UI | No frontend in M1.1 |
 | react-konva / Konva | Frontend milestone | MIT | Canvas scene graph and editing interactions | Use native Canvas 2D first; add only if interaction complexity justifies it |
 | PixiJS | Frontend milestone | MIT | WebGL/WebGPU rendering | Only if a Canvas benchmark shows it is needed |
 | CasADi | M4 | LGPL-3.0+ | Optimal-control formulation | Vehicle and track interfaces are not stable yet; legal review required |

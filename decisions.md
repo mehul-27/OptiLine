@@ -108,3 +108,9 @@ The named-circuit benchmark decisions below describe the original hand-drawn fix
 - **Vary the speed cap with the controller, vehicle limits, tracks, and paired starts fixed.** This isolates the cap as a factor in lap completion, time, and braking.
 - **Screen six caps from 12 to 32 m/s on four starts per circuit, then check the highest passing cap on the full 20-start set.** A common cap keeps the next benchmark comparable across all three circuits.
 - **Use 32 m/s for the next frozen-policy test.** The baseline completed all 60 confirmation laps and spent 22.5–31.1% of lap steps issuing a braking command of at least 0.30 m/s².
+
+## Replay viewer
+
+- **Use PITWALL's editorial palette and typography in the planned React, TypeScript, and Vite stack.** The viewer pairs a circuit map with a telemetry panel and uses native controls and SVG for the replay. [PITWALL design reference](https://github.com/mehul-27/PITWALL/blob/main/pitwall/app/static/style.css)
+- **Bundle deterministic replay data with the UI.** The browser can scrub exact simulator samples and display the actual accelerator and brake commands from one shared clock.
+- **Include both baseline speed caps and the 12 m/s saved PPO run.** The 32 m/s baseline shows more braking while the PPO trace represents its existing benchmark conditions.
