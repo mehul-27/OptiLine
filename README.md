@@ -95,6 +95,12 @@ observation, reward, terminated, truncated, info = env.step(action)
 
 `reset(options={"initial_state": state})` accepts a `VehicleState` for controlled rollouts.
 
+## Circuit layouts and benchmark history
+
+The [mapped circuit fixtures](backend/tests/fixtures/track/mapped_sources/README.md) use published outlines of the Silverstone Grand Prix layout, Circuit de Monaco and Spa-Francorchamps, scaled to their published lap lengths. The simulator uses flat geometry, constant-width corridors and gates placed approximately on the timing straights.
+
+The named circuits in the results below refer to the original hand-drawn `*_simple.json` fixtures. The saved policies, lap times, and recordings refer to those exact geometries.
+
 ## First agent benchmark
 
 From `backend`, run the CPU training and evaluation with the locked training group.

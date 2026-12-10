@@ -53,6 +53,8 @@
 
 ## Silverstone and policy history
 
+The named-circuit benchmark decisions below describe the original hand-drawn fixtures.
+
 - **Build a compact Silverstone-inspired fixture with original geometry.** It keeps the clockwise layout, linked bends, and long straights while fitting the existing simulator time budget. [Official circuit map](https://www.silverstone.co.uk/sites/default/files/pdf/SF%20Accessibility%20Guide%202024%20v2.pdf#page=2)
 - **Freeze the circuit and all three checkpoint hashes before evaluation.** The same centreline controller and 20 paired starts let us measure the saved policies on a new geometry before further training.
 - **Replay the first paired Silverstone start, seed `15000`.** Choosing the seed before evaluation makes the video traceable to an exact benchmark trial.
@@ -89,3 +91,8 @@
 - **Resume the six-track policy and add the frozen Spa fixture.** Two rollout workers per circuit give Spa equal exposure over 114,688 additional PPO steps.
 - **Select by completion and then valid lap time on 28 validation laps.** Final evaluation uses paired seeds `200000`–`200019`, a range outside the training streams and earlier comparisons.
 - **Record the starting policy and four checkpoints at the same start on each track.** One repeatable rollout per circuit makes changes during fine-tuning easier to compare.
+
+## Mapped circuit layouts
+
+- **Derive Silverstone, Monaco, and Spa-Francorchamps from published circuit outlines.** The mapped corner sequences and relative distances correct the hand-drawn layouts. The 2D simulator uses synthetic widths and approximate timing gates.
+- **Give the mapped layouts new fixture IDs.** The original fixture hashes still identify the geometries used by the saved policies, benchmark results, and replays.
