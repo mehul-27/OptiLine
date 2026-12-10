@@ -18,6 +18,7 @@ dist/
 node_modules/
 *.tsbuildinfo
 .vite/
+.vercel/
 
 # Environment
 .env

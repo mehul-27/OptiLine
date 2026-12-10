@@ -32,6 +32,11 @@ button, select { border-radius: 0; }
   font: 600 11px var(--mono); letter-spacing: .16em; text-transform: uppercase;
 }
 .pit-slashes { color: #ff5347; margin-right: 8px; }
+.pit-bar nav { display: flex; flex-wrap: wrap; justify-content: end; gap: 7px 20px; }
+.pit-bar nav a {
+  color: #dfd5c5; text-decoration: none; padding-block: 5px; border-bottom: 1px solid transparent;
+}
+.pit-bar nav a:hover, .pit-bar nav a[aria-current="page"] { color: white; border-color: #ff5347; }
 .masthead {
   display: flex; align-items: end; justify-content: space-between; gap: 16px;
   padding: 24px 0 23px; border-bottom: 4px solid var(--red);
@@ -91,8 +96,17 @@ h2 { font: 800 clamp(22px, 2.4vw, 31px)/1.12 var(--display); letter-spacing: -.0
 }
 .car-key, .gate-key { display: inline-block; width: 8px; height: 8px; background: #ff493e; }
 .gate-key { margin-left: 10px; background: var(--gold); border-radius: 50%; }
+.map-legend { flex-wrap: wrap; margin-right: 12px; }
+.car-key.alternate { margin-left: 7px; background: #66acd6; }
+.comparison-car .car { fill: #66acd6; }
+.comparison-car .driven-line { stroke: #66acd6; }
 
 .telemetry-body { padding: 16px; }
+.telemetry-run {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 12px;
+  color: var(--muted); font: 600 10px var(--mono); text-transform: uppercase; letter-spacing: .05em;
+}
+.telemetry-run select { min-height: 32px; }
 .stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; background: #504d47; }
 .stats div { display: grid; gap: 5px; min-width: 0; background: var(--carbon); color: var(--paper); padding: 11px 12px; }
 .stats span { font: 500 10px var(--mono); text-transform: uppercase; color: #ded0ba; letter-spacing: .1em; }
@@ -154,6 +168,32 @@ meter::-moz-meter-bar { background: var(--signal); }
   font: 500 10px var(--mono); text-transform: uppercase; letter-spacing: .08em; color: var(--muted);
 }
 
+.sandbox-actions { display: flex; gap: 8px; }
+.run-button, .cancel-run {
+  min-height: 38px; border: 1px solid var(--ink); background: var(--paper);
+  padding: 7px 14px; color: var(--ink); font: 700 11px var(--mono); text-transform: uppercase;
+}
+.run-button { background: var(--red-dark); border-color: var(--red-dark); color: white; }
+.run-button:hover:enabled { background: var(--red); }
+.cancel-run:hover { background: #fff8eb; }
+.simulation-progress {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 9px;
+  margin-bottom: 12px; padding: 10px 13px; border: 1px solid var(--ink);
+  font: 600 11px var(--mono);
+}
+.simulation-progress progress { width: min(220px, 100%); height: 9px; accent-color: var(--red-dark); }
+.simulation-error { margin-bottom: 12px; color: var(--red-dark); font-weight: 600; }
+.comparison-results {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  border: 2px solid var(--ink); margin-bottom: 14px; background: var(--paper-dark);
+}
+.result-card { border-left: 5px solid var(--red-dark); padding: 10px 13px 12px; min-width: 0; }
+.result-card.alternate { border-left-color: #326989; box-shadow: -2px 0 var(--ink); }
+.result-card h2 { font: 700 12px var(--mono); letter-spacing: 0; }
+.result-card dl { margin: 9px 0 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.result-card dt { font: 500 10px var(--mono); text-transform: uppercase; color: var(--muted); }
+.result-card dd { font: 700 clamp(12px, 1.6vw, 19px) var(--mono); margin: 4px 0 0; }
+
 @media (max-width: 850px) {
   .shell { width: calc(100% - 36px); }
   .replay-grid { grid-template-columns: minmax(0, 1fr); }
@@ -171,6 +211,11 @@ meter::-moz-meter-bar { background: var(--signal); }
   .selectors { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
   .selectors select { width: 100%; padding-left: 7px; padding-right: 17px; }
   .cap-label { grid-column: 1 / -1; margin: 0; padding: 0; }
+  .pit-bar-inner { font-size: 10px; }
+  .pit-bar nav { gap: 4px 12px; }
+  .sandbox-actions { grid-column: 1 / -1; }
+  .comparison-results { grid-template-columns: 1fr; }
+  .result-card.alternate { box-shadow: 0 -1px var(--ink); }
   .panel-heading { min-height: 46px; padding-inline: 11px; }
   .telemetry-body, .transport { padding: 11px; }
   .map { min-height: 204px; padding-bottom: 22px; }

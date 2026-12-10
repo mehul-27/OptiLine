@@ -52,6 +52,18 @@ uv run --locked --group training python scripts/export_ui_replays.py
 
 Each frame records the pose and speed at its timestamp. The pedal values show the normalized commands applied during the preceding 0.1 s interval. Run `npm run build` from `frontend` to type-check and build the static site.
 
+## Live Silverstone sandbox
+
+Choose **Live sandbox** in the viewer, set the two speed caps, then select **Run comparison**. A browser worker runs the centreline controller twice from the same seed-`230000` start. Compare lap times, peak speeds, and time spent braking at 5% command or higher, then scrub both cars on the same timeline.
+
+The sandbox uses the benchmark's kinematic bicycle and 0.1 s timestep. Python supplies the validated circuit geometry and the reference results at 12, 20, and 32 m/s. Run `npm test` from `frontend` to compare browser-side poses, progress, lap times, and terminal events against those references. To regenerate the inputs and reference results, run from `backend`:
+
+```bash
+uv run --locked python scripts/export_browser_sandbox.py
+```
+
+For Vercel, use `frontend` as the project root with the Vite preset. The build produces the browser worker and static assets in `dist`. [Vite deployment guide](https://vercel.com/docs/frameworks/frontend/vite)
+
 ## Repository layout
 
 ```text

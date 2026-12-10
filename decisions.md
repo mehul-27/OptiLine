@@ -114,3 +114,9 @@ The named-circuit benchmark decisions below describe the original hand-drawn fix
 - **Use PITWALL's editorial palette and typography in the planned React, TypeScript, and Vite stack.** The viewer pairs a circuit map with a telemetry panel and uses native controls and SVG for the replay. [PITWALL design reference](https://github.com/mehul-27/PITWALL/blob/main/pitwall/app/static/style.css)
 - **Bundle deterministic replay data with the UI.** The browser can scrub exact simulator samples and display the actual accelerator and brake commands from one shared clock.
 - **Include both baseline speed caps and the 12 m/s saved PPO run.** The 32 m/s baseline shows more braking while the PPO trace represents its existing benchmark conditions.
+
+## Silverstone browser sandbox
+
+- **Run paired speed-cap experiments with the existing kinematic baseline.** Using one circuit, one start state, and one adjustable parameter makes each lap comparison reproducible.
+- **Run the simulator in a Web Worker and reuse the replay player for the results.** Both laps are generated on the visitor's device and share the same playback clock.
+- **Verify the browser implementation against Python at 12, 20, and 32 m/s.** The parity checks cover poses, progress, lap timing, and terminal outcomes before the browser model is extended.
