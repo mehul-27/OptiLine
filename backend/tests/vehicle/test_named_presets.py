@@ -11,13 +11,44 @@ from optiline.core.vehicle.dynamic_state import DynamicVehicleState
 from optiline.core.vehicle.presets import (
     MAZDA_MX5_2024_SPORT,
     MAZDA_MX5_2024_SPORT_ID,
+    PORSCHE_911_GT3_RS,
+    PORSCHE_911_GT3_RS_ID,
     RB19_2023_ID,
     RED_BULL_RB19_2023,
+    TOYOTA_GR86,
+    TOYOTA_GR86_ID,
     add_center_ballast,
 )
 from optiline.core.vehicle.state import VehicleControl
 from optiline.core.vehicle.tyre_grip import effective_tyre_mu, tyre_force_limit_n
 from scripts.export_browser_sandbox import TRACK_PATH, _dynamic_grip_rollout
+
+
+def test_gt3_rs_preset_uses_porsche_anchors_and_explicit_estimates() -> None:
+    preset = PORSCHE_911_GT3_RS
+    assert preset.car_id == PORSCHE_911_GT3_RS_ID
+    assert preset.dynamic_vehicle.mass_kg == 1450
+    assert preset.dynamic_vehicle.wheelbase_m == pytest.approx(2.457)
+    assert preset.dynamic_vehicle.max_speed_mps > preset.reference_top_speed_mps
+    assert preset.powertrain_for_setup("stock").gear_ratios == pytest.approx(
+        (3.75, 2.38, 1.72, 1.34, 1.11, 0.96, 0.84),
+    )
+    assert preset.downforce_config.coefficient_area_m2 == pytest.approx(2.122, abs=0.01)
+    assert "409 kg" in preset.estimated_assumptions["aerodynamics"]
+    assert "estimate" in preset.estimated_assumptions["tyres"]
+
+
+def test_toyota_gr86_preset_uses_uk_manual_specification() -> None:
+    preset = TOYOTA_GR86
+    assert preset.car_id == TOYOTA_GR86_ID
+    assert preset.dynamic_vehicle.mass_kg == 1276
+    assert preset.peak_power_kw == 172
+    assert preset.published_specs["peakTorqueNm"] == 250
+    assert preset.published_specs["tyres"] == "215/40R18 summer tyres (UK manual specification)"
+    assert preset.powertrain_for_setup("stock").gear_ratios == pytest.approx(
+        (3.626, 2.189, 1.541, 1.213, 1.0, 0.767),
+    )
+    assert preset.powertrain_for_setup("stock").shift_down_rpm < 3700
 
 
 def test_mazda_preset_has_published_anchors_and_explicit_estimates() -> None:
@@ -32,9 +63,7 @@ def test_mazda_preset_has_published_anchors_and_explicit_estimates() -> None:
     assert specs["gearRatios"] == [5.087, 2.991, 2.035, 1.594, 1.286, 1.0]
     assert specs["stockFinalDriveRatio"] == 2.866
     assert specs["driveLayout"] == "front-engine rear-wheel drive"
-    assert "illustrative estimates" in preset.estimated_assumptions[
-        "torqueCurveInterpolation"
-    ]
+    assert "illustrative estimates" in preset.estimated_assumptions["torqueCurveInterpolation"]
     assert preset.source_url.endswith("2024%20MX-5%20Spec%20Deck.pdf#page=10")
     assert preset.dynamic_vehicle.max_acceleration_mps2 == 8.0
     assert preset.dynamic_vehicle.max_braking_mps2 == 10.5
@@ -160,12 +189,16 @@ def test_load_sensitive_capacity_uses_stock_reference_load_for_ballast() -> None
         rear_reference,
     )
     assert preset.grip_config.reference_mass_kg == pytest.approx(stock)
-    assert 0.0 < effective_tyre_mu(
-        grip.mu,
-        loaded_front_load,
-        front_reference,
-        grip.load_sensitivity_exponent,
-    ) < grip.mu
+    assert (
+        0.0
+        < effective_tyre_mu(
+            grip.mu,
+            loaded_front_load,
+            front_reference,
+            grip.load_sensitivity_exponent,
+        )
+        < grip.mu
+    )
     assert loaded_capacity / loaded.mass_kg < stock_capacity / stock
 
 
@@ -194,8 +227,7 @@ def test_silverstone_fixture_contains_completed_paired_mazda_goldens() -> None:
     assert preset["speedPlannerLookaheadM"] == 80.0
     assert preset["referenceTopSpeedMps"] == pytest.approx(60.79744)
     assert (
-        preset["referenceTopSpeedSourceUrl"]
-        == MAZDA_MX5_2024_SPORT.reference_top_speed_source_url
+        preset["referenceTopSpeedSourceUrl"] == MAZDA_MX5_2024_SPORT.reference_top_speed_source_url
     )
     assert preset["stockGearSetupId"] == "long"
     assert stock["termination"] == ballast["termination"] == "lap_complete"
@@ -204,11 +236,7 @@ def test_silverstone_fixture_contains_completed_paired_mazda_goldens() -> None:
     assert ballast["ballastKg"] == 75.0
     assert stock["setupId"] == ballast["setupId"] == "long"
     assert stock["mu"] == ballast["mu"] == 0.7
-    assert (
-        stock["downforceCoefficientAreaM2"]
-        == ballast["downforceCoefficientAreaM2"]
-        == 0.0
-    )
+    assert stock["downforceCoefficientAreaM2"] == ballast["downforceCoefficientAreaM2"] == 0.0
     assert stock["snapshots"][0]["state"] == ballast["snapshots"][0]["state"]
     assert stock["lapTimeS"] == pytest.approx(298.3823116219, abs=1e-6)
     assert ballast["lapTimeS"] == pytest.approx(298.5035136243, abs=1e-6)
@@ -225,8 +253,9 @@ def test_silverstone_fixture_contains_completed_paired_mazda_goldens() -> None:
 
 def test_python_miata_performance_matches_exported_lap_and_speed_references() -> None:
     fixture = json.loads(
-        (Path(__file__).resolve().parents[3] / "frontend/public/sandbox/silverstone.json")
-        .read_text(encoding="utf-8"),
+        (
+            Path(__file__).resolve().parents[3] / "frontend/public/sandbox/silverstone.json"
+        ).read_text(encoding="utf-8"),
     )
     preset = MAZDA_MX5_2024_SPORT
     track = load_track(TRACK_PATH)
@@ -262,8 +291,9 @@ def test_python_miata_performance_matches_exported_lap_and_speed_references() ->
 
 def test_python_rb19_performance_matches_exported_complete_lap() -> None:
     fixture = json.loads(
-        (Path(__file__).resolve().parents[3] / "frontend/public/sandbox/silverstone.json")
-        .read_text(encoding="utf-8"),
+        (
+            Path(__file__).resolve().parents[3] / "frontend/public/sandbox/silverstone.json"
+        ).read_text(encoding="utf-8"),
     )
     preset = RED_BULL_RB19_2023
     track = load_track(TRACK_PATH)

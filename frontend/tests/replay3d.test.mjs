@@ -20,14 +20,15 @@ test("trackside cuts are stable through a seek and chase follows the heading", (
 });
 
 test("models have four wheels, brake indicators and car-specific dimensions in metres", () => {
-  for (const [id, length] of [["mazda-mx5-2024-sport",4], ["red-bull-rb19-2023",5.4]]) {
+  for (const [id, length] of [["mazda-mx5-2024-sport",4], ["red-bull-rb19-2023",5.4],
+    ["porsche-911-gt3-rs-992",4.57], ["toyota-gr86-6mt",4.265]]) {
     const car = createReplayCar(id, 0xff3311);
     assert.equal(car.children.filter(c => c.name === "wheel").length, 4);
     assert.equal(car.userData.brakeLights.length, 2);
     const size = new Box3().setFromObject(car).getSize(new Vector3());
     assert.ok(Math.abs(size.x - length) < 0.2);
     assert.ok(size.z < 2.1 && size.z > 1.5);
-    assert.ok(size.y > 1 && size.y < 1.5);
+    assert.ok(size.y > 1 && size.y < 1.55);
   }
 });
 

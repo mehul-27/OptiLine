@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { simulateBaselineCaps } from "../src/sandboxSimulation.ts";
+import { advancePowertrain } from "../src/sandboxPowertrain.ts";
 import { trainDriver } from "../src/driverTraining.ts";
 
 function fixtureFor(track) {
@@ -31,6 +32,56 @@ for (const track of ["circle-r50", "oval-100x60", "silverstone", "monaco-mapped"
         const reference = await simulate({ ...fixture, planner: "legacy" }, id);
         assert.notEqual(run.lapTime, reference.lapTime);
         assert.ok(run.frames.some(frame => frame[6] > 0.2));
+      }
+    }
+  });
+}
+
+for (const [id, gears, power, topSpeed, loadAt200] of [
+  ["toyota-gr86-6mt", 6, 172, 140 * 1.609344, 0],
+  ["porsche-911-gt3-rs-992", 7, 386, 296, 409 * 9.80665],
+]) {
+  test(id + " uses its own gearbox, wheel loads and aero across exported tracks", async () => {
+    const preset = silverstone.vehiclePresets[id];
+    assert.equal(preset.powertrainConfig.gearRatios.length, gears);
+    assert.equal(preset.peakPowerKw, power);
+    assert.ok(Math.abs(preset.referenceTopSpeedMps * 3.6 - topSpeed) < 0.1);
+    assert.ok(preset.dynamicVehicle.maxSpeedMps > preset.referenceTopSpeedMps);
+    // Check the unconstrained engine / road-load equilibrium, independent of the planner.
+    const road = preset.roadLoadConfig;
+    const vehicle = preset.dynamicVehicle;
+    let speed = 1;
+    let state = { gear: 1 };
+    for (let step = 0; step < 5000; step++) {
+      const next = advancePowertrain(state, speed, vehicle.maxAccelerationMps2, vehicle,
+        preset.powertrainConfig, preset.stockGearSetupId);
+      state = next.state;
+      const drag = 0.5 * road.airDensityKgM3 * road.dragCoefficient * road.frontalAreaM2 * speed ** 2;
+      speed += 0.05 * (next.sample.availableAccelerationMps2 - drag / vehicle.massKg
+        - road.gravityMps2 * road.rollingResistanceCoefficient);
+    }
+    assert.equal(state.gear, gears);
+    assert.ok(Math.abs(speed * 3.6 - topSpeed) < 3, "equilibrium km/h " + speed * 3.6);
+    for (const track of ["circle-r50", "oval-100x60", "silverstone", "monaco-mapped"]) {
+      const fixture = fixtureFor(track);
+      const run = await simulate(fixture, id);
+      assert.equal(run.outcome, "lap_complete", track);
+      assert.equal(run.carId, id);
+      assert.equal(run.massKg, preset.dynamicVehicle.massKg);
+      assert.equal(run.gearSetupId, preset.stockGearSetupId);
+      assert.ok(run.frames.every(frame => frame.length === 22 && frame.every(Number.isFinite)));
+      if (track !== "silverstone") continue;
+      assert.ok(run.frames.some(frame => frame[20] >= 4));
+      for (let i = 1; i < run.frames.length; i += 50) {
+        const frame = run.frames[i];
+        const wheelLoad = frame.slice(12, 16).reduce((sum, load) => sum + load, 0);
+        assert.ok(Math.abs(wheelLoad - run.massKg * preset.gripConfig.gravityMps2 - frame[11]) < 2);
+        // Interval forces use the previous forward speed. The recorded speed also
+        // includes lateral motion, so test the aero reference on straights.
+        const previous = run.frames[i - 1];
+        if (Math.abs(frame[3] - previous[3]) < 0.001) {
+          assert.ok(Math.abs(frame[11] - loadAt200 * (previous[4] * 3.6 / 200) ** 2) < 8);
+        }
       }
     }
   });

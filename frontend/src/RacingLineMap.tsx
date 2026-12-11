@@ -211,9 +211,13 @@ export function RacingLineMap({ replay, run, frame, otherRun, otherFrame, focus,
     const sample = selected?.apexByRun[focus] ?? selected?.samplesByRun[focus]?.[0];
     if (sample) onSeek(sample.timeS, focus);
   };
+  const markersClose = otherFrame && Math.hypot(frame[1] - otherFrame[1], frame[2] - otherFrame[2])
+    * mesh.scale < 22 * view.markerScale;
   const marker = (sample: Frame, key: RunKey) => {
     const [x, y] = mesh.project(sample[1], sample[2]);
     return <g transform={`translate(${x} ${y}) rotate(${-sample[3] * 180 / Math.PI}) scale(${view.markerScale})`}>
+      {markersClose && key !== focus && <ellipse rx="15" ry="10" strokeWidth="2.5"
+        fill="none" stroke={key === "b" ? "#66acd6" : "#ff493e"} />}
       <VehicleMarker carId={key === "b" ? otherRun?.carId : run.carId} color={key === "b" ? "#66acd6" : "#ff493e"} />
     </g>;
   };

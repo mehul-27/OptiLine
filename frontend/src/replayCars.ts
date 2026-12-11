@@ -251,7 +251,91 @@ function addRoadster(color: number) {
   return root;
 }
 
+function addPerformanceCoupe(carId: string, color: number) {
+  const porsche = carId === "porsche-911-gt3-rs-992";
+  const root = new THREE.Group();
+  root.name = porsche ? "Porsche 911 GT3 RS style coupe" : "Toyota GR86 style coupe";
+  const paint = material(color, 0.24, 0.31);
+  const dark = material(0x121619, 0.47, 0.28);
+  const glass = new THREE.MeshStandardMaterial({color: 0x18303c, roughness: 0.18, metalness: 0.24, transparent: true, opacity: 0.78, side: THREE.DoubleSide});
+  const trim = material(0xf5eee2, 0.3, 0.48);
+  const gold = material(0xb9a079, 0.26, 0.72);
+  const wheelbase = porsche ? 2.46 : 2.575;
+  const nose = porsche ? 0.30 : 0;
+  const front = wheelbase, rearWidth = porsche ? 0.86 : 0.78, frontWidth = porsche ? 0.81 : 0.75;
+
+  // Local +X is forward. Origin and rolling wheels sit at the rear axle.
+  hull(root, [
+    [-1.06, rearWidth * 0.88, 0.34, 0.83], [-0.78, rearWidth, 0.29, 0.91],
+    [-0.18, rearWidth * 0.96, 0.27, 0.84], [0.36, 0.80, 0.28, 0.76],
+    [0.86, 0.73, 0.28, 0.72], [1.38, 0.70, 0.30, 0.72],
+    [2.08, frontWidth * 0.92, 0.32, 0.69], [2.78, frontWidth * 0.78, 0.35, 0.61],
+    [3.12 + nose, 0.51, 0.36, 0.53],
+  ], paint);
+  for (const side of [-1, 1]) {
+    wheel(root, 0, side * (rearWidth - 0.06), porsche ? 0.355 : 0.335, 0.27, false);
+    wheel(root, front, side * (frontWidth - 0.06), porsche ? 0.335 : 0.32, 0.245, false);
+  }
+
+  // Distinctive low fastback glazing built as dark, gently sloping panes.
+  const roofFront = porsche ? 1.69 : 1.82;
+  const roofRear = porsche ? -0.31 : -0.20;
+  hull(root, [
+    [roofRear - 0.20, 0.49, 0.78, 0.91],
+    [roofRear + 0.17, 0.57, 0.72, 1.12],
+    [0.12, 0.58, 0.68, 1.30],
+    [roofFront - 0.62, 0.56, 0.65, 1.28],
+    [roofFront + 0.05, 0.40, 0.74, 0.78],
+  ], glass);
+  // Black roof panel, visually separated from the large side glazing.
+  hull(root, [
+    [roofRear + 0.18, 0.405, 1.08, 1.12],
+    [0.12, 0.47, 1.25, 1.31],
+    [roofFront - 0.62, 0.45, 1.23, 1.29],
+  ], dark);
+
+  // Wide sills and contrasting splitter sharpen both coupe silhouettes.
+  box(root, [1.55, 0.12, 0.055], [0.62, 0.36, rearWidth * 0.97], dark);
+  box(root, [1.55, 0.12, 0.055], [0.62, 0.36, -rearWidth * 0.97], dark);
+  box(root, [0.24, 0.06, 1.48], [3.08 + nose, 0.32, 0], dark);
+  box(root, [0.18, 0.035, 0.9], [3.12 + nose, 0.38, 0], porsche ? trim : paint);
+  // Pinned rear wing on 911 GT3 RS, subtle ducktail on GR86.
+  if (porsche) {
+    for (const side of [-1, 1]) {
+      bar(root, new THREE.Vector3(-0.68, 0.87, side * 0.49), new THREE.Vector3(-0.63, 1.37, side * 0.72), 0.035, dark);
+    }
+    box(root, [0.4, 0.10, 1.72], [-0.56, 1.4, 0], dark);
+    box(root, [0.32, 0.045, 1.62], [-0.55, 1.48, 0], paint);
+    box(root, [0.37, 0.26, 0.055], [-0.56, 1.38, 0.85], trim);
+    box(root, [0.37, 0.26, 0.055], [-0.56, 1.38, -0.85], trim);
+  } else {
+    box(root, [0.19, 0.11, 1.35], [-0.86, 0.93, 0], dark);
+  }
+  box(root, [0.18, 0.21, 1.38], [-0.96, 0.37, 0], dark);
+  box(root, [0.07, 0.13, 0.40], [-1.055, 0.50, 0], trim);
+  if (porsche) box(root, [0.06, 0.045, 1.47], [-1.05, 0.69, 0], material(0x951019));
+  const brakes: THREE.Object3D[] = [];
+  const brakeMat = new THREE.MeshStandardMaterial({color: 0xb51d19, emissive: 0x220000, roughness: 0.25});
+  for (const side of [-1, 1]) {
+    // Front lamps and signature continuous rear-light bar.
+    ellipsoid(root, [0.12, 0.08, 0.28], [2.9 + nose, 0.53, side * 0.31], trim);
+    ellipsoid(root, [0.055, 0.045, 0.25], [2.94 + nose, 0.56, side * 0.32], material(0xffe5a6, 0.2, 0.2));
+    const lamp = ellipsoid(root, [0.055, 0.085, porsche ? 0.34 : 0.29], [-1.02, 0.69, side * 0.46], brakeMat);
+    lamp.name = "brakeLight";
+    brakes.push(lamp);
+    // Door mirrors and forged wheel details.
+    ellipsoid(root, [0.19, 0.12, 0.15], [1.17, 0.95, side * 0.49], paint);
+    box(root, [0.48, 0.04, 0.025], [0.15, 0.58, side * (rearWidth * 0.95)], gold);
+  }
+  root.userData.wheelbaseM = wheelbase;
+  root.userData.vehicleKind = porsche ? "gt-coupe" : "sport-coupe";
+  root.userData.brakeLights = brakes;
+  return root;
+}
+
 /** Create a compact procedural replay model. Local +X points forward; the rear axle is the origin. */
 export function createReplayCar(carId: string | undefined, color: number): THREE.Group {
-  return carId === "red-bull-rb19-2023" ? addFormulaCar(color) : addRoadster(color);
+  if (carId === "red-bull-rb19-2023") return addFormulaCar(color);
+  if (carId === "porsche-911-gt3-rs-992" || carId === "toyota-gr86-6mt") return addPerformanceCoupe(carId, color);
+  return addRoadster(color);
 }

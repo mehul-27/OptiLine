@@ -12,7 +12,12 @@ from optiline.core.planning.path import build_baseline_path
 from optiline.core.track.io import load_track
 from optiline.core.track.validation import validate_track
 from optiline.core.vehicle.dynamic_config import DynamicVehicleConfig
-from optiline.core.vehicle.presets import MAZDA_MX5_2024_SPORT, RED_BULL_RB19_2023
+from optiline.core.vehicle.presets import (
+    MAZDA_MX5_2024_SPORT,
+    PORSCHE_911_GT3_RS,
+    RED_BULL_RB19_2023,
+    TOYOTA_GR86,
+)
 from optiline.rl.benchmark import benchmark_start, benchmark_vehicle
 from scripts.export_browser_sandbox import (
     _DYNAMIC_CAR_VALUES,
@@ -52,11 +57,8 @@ def browser_fixture(track_path: Path) -> dict[str, Any]:
     vehicle = benchmark_vehicle()
     dynamic_vehicle = DynamicVehicleConfig.model_validate(_DYNAMIC_CAR_VALUES)
     front_static_load_fraction = dynamic_vehicle.rear_axle_distance_m / dynamic_vehicle.wheelbase_m
-    presets = (MAZDA_MX5_2024_SPORT, RED_BULL_RB19_2023)
-    vehicle_presets = {
-        preset.car_id: _vehicle_preset_json(preset)
-        for preset in presets
-    }
+    presets = (MAZDA_MX5_2024_SPORT, RED_BULL_RB19_2023, PORSCHE_911_GT3_RS, TOYOTA_GR86)
+    vehicle_presets = {preset.car_id: _vehicle_preset_json(preset) for preset in presets}
     if track.track_id == "monaco-mapped":
         controller_defaults = {
             MAZDA_MX5_2024_SPORT.car_id: (0.32, 50.0, 1.4),

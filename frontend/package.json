@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test": "node --experimental-strip-types --test tests/sandbox.test.mjs tests/lapDelta.test.mjs tests/racingLine.test.mjs tests/adaptiveCurvature.test.mjs tests/wheelPlanner.test.mjs tests/adaptiveSimulation.test.mjs tests/circuitFixture.test.mjs tests/calendar.test.mjs tests/replay3d.test.mjs",
+    "test": "node --experimental-strip-types --test tests/sandbox.test.mjs tests/lapDelta.test.mjs tests/racingLine.test.mjs tests/adaptiveCurvature.test.mjs tests/wheelPlanner.test.mjs tests/adaptiveSimulation.test.mjs tests/circuitFixture.test.mjs tests/calendar.test.mjs tests/replay3d.test.mjs tests/ghost.test.mjs",
     "circuits:check": "node --experimental-strip-types circuitChecks.mjs",
     "circuits:outlines": "node --experimental-strip-types circuitChecks.mjs --outlines",
     "compare:planners": "node --experimental-strip-types comparePlanners.mjs",

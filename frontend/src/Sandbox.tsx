@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ReplayPlayer, type Replay, type Run } from "./ReplayPlayer";
 import { formatLapTime, formatSpeed } from "./speed";
-import { VehicleProfile, powerToWeight } from "./VehicleProfile";
+import { VehicleProfile, powerToWeight, carLabels } from "./VehicleProfile";
 import { DriverLab } from "./DriverLab";
 import type { CornerMemory, DriverTrainingMode, DriverTrialSummary, DriverTuning } from "./driverTraining";
 import { loadDriverRoster, saveDriverRoster, type DriverProfile } from "./driverProfiles";
@@ -25,7 +25,7 @@ const caps = [12, 16, 20, 24, 28, 32, ...[140, 160, 180, 200, 220, 240, 260, 280
 const gripOptions = [0.4, 0.55, 0.7, 0.85, 1, 1.2];
 const downforceOptions = [{ area: 0, label: "Off" }, { area: 1.4, label: "Low" }, { area: 2.8, label: "High" }];
 const dragSetups = { standard: "Standard drag", low_drag: "Low drag" } as const;
-const gearLabels: Record<string, string> = { short: "Short (experimental)", long: "Stock", race: "Silverstone estimate" };
+const gearLabels: Record<string, string> = { stock: "Stock", short: "Short (experimental)", long: "Stock", race: "Silverstone estimate" };
 type DragSetup = keyof typeof dragSetups;
 const defaultCarId = "mazda-mx5-2024-sport";
 type RunSetup = { cap: number | null; drag: DragSetup; grip: number; downforce: number; gearing: string; ballast: number };
@@ -48,7 +48,7 @@ function SetupControls({ run, title = `Run ${run}`, setup, car, onChange, disabl
 }) {
   const { cap, drag, grip, downforce, gearing, ballast } = setup;
   const referenceGrip = car.defaultGripMu ?? 0.7;
-  const carGripOptions = car.carId === "red-bull-rb19-2023"
+  const carGripOptions = car.downforceConfig.coefficientAreaM2 > 0
     ? [referenceGrip, Math.round(referenceGrip * 90) / 100, Math.round(referenceGrip * 110) / 100]
     : [...gripOptions, referenceGrip];
   const availableGrip = [...new Set(carGripOptions)].sort((a, b) => a - b);
@@ -452,7 +452,7 @@ export function Sandbox() {
             <svg width="46" height="24" viewBox="-14 -8 28 16" aria-hidden="true">
               <VehicleMarker carId={id} color={id === carId ? "#ff4b37" : "#736b60"} />
             </svg>
-            {id === defaultCarId ? "MX-5" : id === "red-bull-rb19-2023" ? "RB19" : preset.name}
+            {carLabels[id] ?? preset.name}
           </button>)}
       </div>} /> : <div className="load-state vehicle-loading" role={loadError ? "alert" : "status"}>
         <p>{loadError || `Loading ${track.name}…`}</p>

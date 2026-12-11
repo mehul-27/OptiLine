@@ -121,13 +121,13 @@ body:has(.circuit-picker[open]) { overflow: hidden; }
 .wordmark { display: flex; gap: 9px; align-items: center; text-transform: none; font: italic 800 23px var(--display); letter-spacing: -.06em; }
 .wordmark span { width: 18px; height: 16px; transform: skew(-25deg); background: repeating-linear-gradient(90deg,#ff4b37 0 4px,transparent 4px 7px); }
 .pit-bar-inner { min-height: 49px; }
-.garage { display: flex; gap: 6px; }
-.garage button { display: flex; padding: 9px 14px; align-items: center; gap: 9px; background: transparent; border: 1px solid var(--rule); font: 700 13px var(--mono); color: var(--ink); }
+.garage { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 6px; }
+.garage button { display: flex; justify-content: center; white-space: nowrap; padding: 9px 14px; align-items: center; gap: 9px; background: transparent; border: 1px solid var(--rule); font: 700 13px var(--mono); color: var(--ink); }
 .garage button[aria-pressed="true"] { color: var(--paper); background: var(--ink); border-color: var(--ink); }
 .garage button:hover { border-color: var(--red-dark); }
 @media (max-width: 740px) {
-  .garage { width: 100%; }
-  .garage button { flex: 1; justify-content: center; }
+  .garage { width: 100%; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .garage button { padding: 9px 4px; gap: 5px; }
   .session-shell .sandbox-driver-pickers { display: contents; }
   .session-shell .sandbox-driver-pickers > label:last-child:not(:first-child) { grid-row: auto; order: 2; }
   .session-shell .setup-controls.alternate, .session-shell .setup-summary.alternate { order: 3; }

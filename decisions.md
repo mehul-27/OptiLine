@@ -272,3 +272,11 @@ The Silverstone RB19 preset spent 39.8 s at ≥5% braking versus 24.8 s previous
 - **Load Three.js on demand.** Keep the 2D map as the default and fallback for devices without WebGL 2. Start 3D at real time and offer slow motion for corner analysis.
 - **Show the selected driver's inputs on the road.** Switch to both driver lines for trajectory comparisons. Hide the second model during overlap to keep the focused car readable.
 - **Use stylized models and scenery.** Build the Miata, RB19 and surroundings in code. The flat circuit, decorative kerbs and scenery do not change physics or represent surveyed elevations.
+
+## 2026-12-12 — Comparison visibility and road-car presets
+
+- **Keep both cars on their recorded lines.** The earlier overlap rule hid the unfocused car. Use translucent bodywork and compact A/B tags when close in 3D, and a coloured outline on the 2D map.
+- **Add the [Toyota GR86 6MT](https://media.toyota.co.uk/wp-content/uploads/sites/5/pdf/230123M-GR86-Press-Pack.pdf#page=16) and [Porsche 911 GT3 RS](https://newsroom.porsche.com/dam/jcr%3A1d390f77-93c3-49c0-89c7-634f5f02b26a/S22_3515_en.pdf).** Use published power, mass, dimensions and gearing with separate tyre, braking and inertia estimates. The rear-heavy Porsche needs greater rear cornering stiffness for high-speed stability.
+- **Calibrate straight-line resistance without a speed cap at the reference.** Effective Toyota drag and Porsche drivetrain efficiency yield 224.7 and 295.7 km/h respectively in a flat engine/road-load test. These are calibration targets, not independent validation.
+- **Use fixed aero for the GT3 RS.** Derive the downforce coefficient-area from [409 kg at 200 km/h](https://newsroom.porsche.com/en/2022/products/porsche-911-gt3-rs-world-premiere-29177.html). Active wing behaviour and detailed tyre maps remain outside the model.
+- **Check all four presets on 27 layouts.** All 108 default centreline runs finished. Silverstone took 4:11.109 (MX-5), 4:04.441 (GR86), 3:26.944 (GT3 RS) and 2:19.473 (RB19), using each preset’s own start and driver settings.

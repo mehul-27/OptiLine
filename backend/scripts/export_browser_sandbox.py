@@ -37,7 +37,9 @@ from optiline.core.vehicle.powertrain import (
 )
 from optiline.core.vehicle.presets import (
     MAZDA_MX5_2024_SPORT,
+    PORSCHE_911_GT3_RS,
     RED_BULL_RB19_2023,
+    TOYOTA_GR86,
     NamedVehiclePreset,
     add_center_ballast,
 )
@@ -602,13 +604,15 @@ def _dynamic_grip_rollout(
         steps += 1
         peak_speed_mps = max(peak_speed_mps, state.v_x_mps)
         if measure_lateral:
-            lateral_accelerations_mps2.append(abs(
-                (state.v_y_mps - state_before.v_y_mps) / DT_S
-                + state.v_x_mps * state.yaw_rate_radps
-                + vehicle.rear_axle_distance_m
-                * (state.yaw_rate_radps - state_before.yaw_rate_radps)
-                / DT_S,
-            ))
+            lateral_accelerations_mps2.append(
+                abs(
+                    (state.v_y_mps - state_before.v_y_mps) / DT_S
+                    + state.v_x_mps * state.yaw_rate_radps
+                    + vehicle.rear_axle_distance_m
+                    * (state.yaw_rate_radps - state_before.yaw_rate_radps)
+                    / DT_S,
+                )
+            )
         target_80_kph_mps = 80.0 / 3.6
         if time_to_80_kph_s is None and state_before.v_x_mps < target_80_kph_mps <= state.v_x_mps:
             fraction = (target_80_kph_mps - state_before.v_x_mps) / (
@@ -1064,6 +1068,8 @@ def export(output_path: Path) -> dict[str, Any]:
         "vehiclePresets": {
             mazda.car_id: _vehicle_preset_json(mazda),
             rb19.car_id: _vehicle_preset_json(rb19),
+            PORSCHE_911_GT3_RS.car_id: _vehicle_preset_json(PORSCHE_911_GT3_RS),
+            TOYOTA_GR86.car_id: _vehicle_preset_json(TOYOTA_GR86),
         },
         "gripPlannerReserveFraction": GRIP_PLANNER_RESERVE,
         "initialState": _state_dict(benchmark_start(track, SEED)),

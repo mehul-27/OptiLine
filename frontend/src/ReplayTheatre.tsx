@@ -21,7 +21,7 @@ function Locator({ track, a, b }: { track: Replay["track"]; a: Frame; b?: Frame 
   }, [track]);
   return <svg className="shot-location" aria-label="Lap position" viewBox={view.box}>
     <polygon fill="none" stroke="#f2ece0" strokeWidth={view.size * 2.3} points={view.path} />
-    {b && <circle cx={b[1]} cy={-b[2]} r={view.size * 6} fill="#4cbdff" stroke="white" strokeWidth={view.size} />}
+    {b && <circle cx={b[1]} cy={-b[2]} r={view.size * 8} fill="#4cbdff" stroke="white" strokeWidth={view.size} />}
     <circle cx={a[1]} cy={-a[2]} r={view.size * 5} fill="#ff4836" stroke="white" strokeWidth={view.size} />
   </svg>;
 }
