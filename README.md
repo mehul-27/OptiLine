@@ -54,9 +54,9 @@ Each frame records the pose and speed at its timestamp. The pedal values show th
 
 ## Live Silverstone sandbox
 
-Choose **Live sandbox** in the viewer, set speed cap, drag, tyre grip, and downforce for each run, then select **Run comparison**. A browser worker drives both cars from the same seed-`230000` start. Change one setting at a time to isolate its effect. Use the shared replay timeline to inspect speed, pedal commands, grip use, and the front and rear axle loads.
+Choose **Live sandbox** in the viewer, set speed cap, drag, tyre grip, and downforce for each run, then select **Run comparison**. A browser worker drives both cars from the same seed-`230000` start. Change one setting at a time to isolate its effect. The map shows B’s time gap to A at their shared track position. Scrub the replay to inspect speed, pedal commands, grip use, and individual wheel loads.
 
-The sandbox uses a dynamic bicycle with longitudinal load transfer and illustrative grip and downforce settings. Downforce increases with the square of speed and adds vertical load to both axles. Braking shifts load forward and acceleration shifts it rearward. A friction circle caps each axle’s combined tyre force. The speed planner uses the speed-dependent grip envelope, and drag can be varied independently.
+The sandbox uses a four-wheel planar vehicle model with illustrative grip and downforce settings. Downforce increases with the square of speed. Braking shifts load forward, acceleration shifts it rearward, and cornering shifts it toward the outside wheels. Each tyre has its own friction circle and applies force at its contact point. The speed planner uses the speed-dependent grip envelope, and drag can be varied independently.
 
 Python supplies the circuit geometry and reference laps. The frontend tests check poses, progress, lap times, pedal commands, grip use, and terminal events against the Python reference data. To regenerate the inputs and reference results, run `uv` from `backend`.
 

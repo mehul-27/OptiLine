@@ -170,6 +170,7 @@ export function Sandbox() {
         type: "simulate", fixture, caps: [capA, capB],
         setupIds: [setupA, setupB], grips: [gripA, gripB],
         downforceAreas: [downforceA, downforceB],
+        fourWheel: true,
       });
     } catch (reason) {
       if (request.signal.aborted) return;
@@ -186,7 +187,7 @@ export function Sandbox() {
           <div className="eyebrow"><span className="checker" aria-hidden="true" /> Silverstone test session</div>
           <h1>Live <em>Sandbox.</em></h1>
         </div>
-        <div className="session-meta"><span>Model <strong>Dynamic bicycle</strong></span><span>Controller <strong>Grip-aware centreline</strong></span></div>
+        <div className="session-meta"><span>Model <strong>Four-wheel dynamics</strong></span><span>Controller <strong>Grip-aware centreline</strong></span></div>
       </div>
       <form className="sandbox-controls" onSubmit={simulate}>
         <div className="setup-hints">

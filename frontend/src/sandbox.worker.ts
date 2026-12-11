@@ -7,6 +7,7 @@ interface SimulateRequest {
   setupIds?: [string, string];
   grips?: [number, number];
   downforceAreas?: [number, number];
+  fourWheel?: boolean;
 }
 
 type WorkerResponse =
@@ -21,7 +22,7 @@ self.onmessage = async (event: MessageEvent<SimulateRequest>) => {
   try {
     const runs = await simulateBaselineCaps(request.fixture, request.caps, (progress) => {
       self.postMessage({ type: "progress", ...progress } satisfies WorkerResponse);
-    }, request.setupIds, request.grips, request.downforceAreas);
+    }, request.setupIds, request.grips, request.downforceAreas, request.fourWheel);
     self.postMessage({ type: "result", runs } satisfies WorkerResponse);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Simulation failed";

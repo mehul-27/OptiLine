@@ -1,12 +1,15 @@
 import { useMemo, useState } from "react";
 import { usePlayback } from "./usePlayback";
 import { formatSpeed } from "./speed";
+import { deltaAtSharedDistance, firstPassages } from "./lapDelta";
 
 type Point = [number, number];
 export type Frame = [
   time: number, x: number, y: number, heading: number, speed: number,
   throttle: number, brake: number, progress: number, tyreUtilization?: number,
   frontLoadN?: number, rearLoadN?: number, downforceN?: number,
+  frontLeftLoadN?: number, frontRightLoadN?: number, rearLeftLoadN?: number, rearRightLoadN?: number,
+  frontLeftGrip?: number, frontRightGrip?: number, rearLeftGrip?: number, rearRightGrip?: number,
 ];
 export type Run = {
   label: string;
@@ -48,17 +51,19 @@ function getFrame(frames: Frame[], dt: number, time: number): Frame {
   return [
     time, lerp(before[1], after[1]), lerp(before[2], after[2]), before[3] + headingDelta * mix,
     lerp(before[4], after[4]), after[5], after[6], lerp(before[7], after[7]),
-    after[8], after[9], after[10], after[11],
+    after[8], after[9], after[10], after[11], after[12], after[13], after[14], after[15],
+    after[16], after[17], after[18], after[19],
   ];
 }
 
-function Circuit({ replay, run, frame, otherRun, otherFrame, focus }: {
+function Circuit({ replay, run, frame, otherRun, otherFrame, focus, lapDelta }: {
   replay: Replay;
   run: Run;
   frame: Frame;
   otherRun?: Run;
   otherFrame?: Frame;
   focus: string;
+  lapDelta: number | null;
 }) {
   const mesh = useMemo(() => {
     const { outer, inner, gate } = replay.track;
@@ -114,6 +119,10 @@ function Circuit({ replay, run, frame, otherRun, otherFrame, focus }: {
             : <>{otherFrame && car(otherFrame, true)}{car(frame)}</>}
         </g>
       </svg>
+      {lapDelta !== null && <div className={`map-delta${lapDelta < -0.0005 ? " ahead" : lapDelta > 0.0005 ? " behind" : ""}`} role="group" aria-label="Lap delta, run B versus run A">
+        <span>Lap delta · B vs A</span>
+        <strong>{Math.abs(lapDelta) < 0.0005 ? "0.000" : `${lapDelta > 0 ? "+" : "−"}${Math.abs(lapDelta).toFixed(3)}`}&nbsp;s</strong>
+      </div>}
       <div className="map-legend">
         <span className="car-key" /> {otherRun ? run.label : "Vehicle"}
         {otherRun && <><span className="car-key alternate" /> {otherRun.label}</>}
@@ -159,7 +168,7 @@ function CommandTrace({ frames, time, duration }: { frames: Frame[]; time: numbe
     <>
       <div className="telemetry-title">{hasGrip ? "Pedal commands & tyre grip" : "Pedal commands"} <span>0–100%</span></div>
       <div className="trace">
-        <svg viewBox="0 0 348 112" role="img" aria-label={hasGrip ? "Accelerator, brake, and peak axle grip with replay cursor" : "Recorded accelerator and brake commands with replay cursor"}>
+        <svg viewBox="0 0 348 112" role="img" aria-label={hasGrip ? "Accelerator, brake, and peak grip use with replay cursor" : "Recorded accelerator and brake commands with replay cursor"}>
           {[11, 58, 105].map((y) => <line key={y} x1="6" x2="342" y1={y} y2={y} className="trace-grid" />)}
           <path d={paths[0]} className="trace-throttle" vectorEffect="non-scaling-stroke" />
           <path d={paths[1]} className="trace-brake" vectorEffect="non-scaling-stroke" />
@@ -197,6 +206,22 @@ function AxleLoads({ front, rear, downforce }: { front: number; rear: number; do
   );
 }
 
+function WheelLoads({ loads, grips }: { loads: number[]; grips: Array<number | undefined> }) {
+  return (
+    <div className="wheel-loads">
+      <div className="telemetry-title">Tyre telemetry <span>Load / Grip used</span></div>
+      <dl>
+        {["Front left", "Front right", "Rear left", "Rear right"].map((label, index) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{(loads[index] / 1000).toFixed(2)}&nbsp;kN {grips[index] !== undefined && <small>{Math.round(grips[index] * 100)}%</small>}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
 function TransportIcon({ kind }: { kind: "rewind" | "stop" | "play" | "pause" }) {
   const icons = {
     rewind: "M 3 5 H 5 V 19 H 3 Z M 7 12 L 20 4 V 20 Z",
@@ -214,6 +239,13 @@ export function ReplayPlayer({ replay, run, comparison }: { replay: Replay; run:
   const { time, playing, playPause, stop, rewind, seek } = usePlayback(duration, rate);
   const primaryFrame = getFrame(run.frames, replay.dt, time);
   const comparisonFrame = comparison && getFrame(comparison.frames, replay.dt, time);
+  const passages = useMemo(() => comparison && [firstPassages(run.frames), firstPassages(comparison.frames)], [run, comparison]);
+  let lapDelta: number | null = null;
+  if (comparison && comparisonFrame && passages) {
+    lapDelta = time >= duration && run.lapTime !== null && comparison.lapTime !== null
+      ? comparison.lapTime - run.lapTime
+      : deltaAtSharedDistance(passages[0], passages[1], primaryFrame[7], comparisonFrame[7]);
+  }
   const activeRun = focus === "b" && comparison ? comparison : run;
   const frame = focus === "b" && comparisonFrame ? comparisonFrame : primaryFrame;
   const finished = time >= activeRun.frames.at(-1)![0];
@@ -230,7 +262,7 @@ export function ReplayPlayer({ replay, run, comparison }: { replay: Replay; run:
             <h2>{replay.name}</h2>
             <span className="panel-meta">{(replay.lengthM / 1000).toFixed(3)} km</span>
           </div>
-          <Circuit replay={replay} run={run} frame={primaryFrame} otherRun={comparison} otherFrame={comparisonFrame} focus={focus} />
+          <Circuit replay={replay} run={run} frame={primaryFrame} otherRun={comparison} otherFrame={comparisonFrame} focus={focus} lapDelta={lapDelta} />
         </section>
         <section className="telemetry-panel" aria-label="Vehicle telemetry">
           <div className="panel-heading"><h2>Vehicle <em>Telemetry</em></h2></div>
@@ -251,12 +283,15 @@ export function ReplayPlayer({ replay, run, comparison }: { replay: Replay; run:
             <div className="pedals">
               <SignalMeter label="Accelerator" value={frame[5]} kind="throttle" />
               <SignalMeter label="Brake" value={frame[6]} kind="brake" />
-              {frame[8] !== undefined && <SignalMeter label="Peak axle grip used" value={frame[8]} kind="grip" />}
+              {frame[8] !== undefined && <SignalMeter label={frame[12] === undefined ? "Peak axle grip used" : "Peak tyre grip used"} value={frame[8]} kind="grip" />}
             </div>
             {coastingAtCap && <p className="pedal-note">At the speed cap · zero pedal input</p>}
             {holdingCap && <p className="pedal-note">Holding the speed cap with throttle</p>}
             {frame[9] !== undefined && frame[10] !== undefined && frame[11] !== undefined && (
               <AxleLoads front={frame[9]} rear={frame[10]} downforce={frame[11]} />
+            )}
+            {frame[12] !== undefined && frame[13] !== undefined && frame[14] !== undefined && frame[15] !== undefined && (
+              <WheelLoads loads={[frame[12], frame[13], frame[14], frame[15]]} grips={[frame[16], frame[17], frame[18], frame[19]]} />
             )}
             <SpeedTrace run={activeRun} time={time} duration={duration} />
             <CommandTrace frames={activeRun.frames} time={time} duration={duration} />

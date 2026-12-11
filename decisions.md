@@ -143,3 +143,10 @@ The named-circuit benchmark decisions below describe the original hand-drawn fix
 - **Shift vertical load between the axles during braking and acceleration.** A quasi-static bicycle model captures the front-to-rear shift through the centre-of-gravity height and wheelbase without adding suspension states. [Dal Bianco et al., *Journal of Automobile Engineering*, 2018](https://doi.org/10.1177/0954407017728158)
 - **Apply speed-squared downforce with a fixed front/rear split.** Feed that load into the per-axle grip limits and the planner. Keep drag independently adjustable so paired Silverstone runs isolate downforce. The settings are illustrative. [Perantoni & Limebeer, *Vehicle System Dynamics*, 2014](https://doi.org/10.1080/00423114.2014.889315)
 - **Default to a downforce-only A/B test.** With grip 0.70, standard drag, a 115.2 km/h cap, and seed `230000`, Off (0 m²) ran 282.953 s and High (2.8 m²) ran 274.928 s. High reached 1.76 kN of downforce.
+
+## Four-wheel sandbox and lap delta
+
+- **Resolve forces at four tyre contact points in the live sandbox.** Per-wheel slip angles and normal loads let cornering transfer weight to the outside tyres and change the car’s yaw response. The planar model uses shared front steering and quasi-static load transfer. [Perantoni & Limebeer, *Vehicle System Dynamics*, 2014](https://doi.org/10.1080/00423114.2014.889315)
+- **Show B’s time against A at their latest shared distance.** Comparing arrival times at the same track position makes the map delta meaningful during playback and scrubbing. At the finish, use the timed lap gap.
+- **Keep the Silverstone Off/High comparison aligned with the previous model.** Both runs use tyre grip 0.70, standard drag, and the same 115.2 km/h cap and start. The illustrative front and rear track widths are 1.60 m and 1.55 m, with 55% of lateral transfer moment assigned to the front.
+- **Check wheel-by-wheel telemetry and lap timing against Python.** Off finished in 283.323 s and High in 275.142 s. The timing and each wheel’s load and grip are sampled in the parity tests.

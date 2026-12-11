@@ -165,6 +165,76 @@ test("Silverstone downforce setups match Python laps and axle-load telemetry", a
   assert.ok(highDownforce.frames.some((frame) => frame[11] > 0));
 });
 
+test("Silverstone four-wheel runs match Python corner-load telemetry", async () => {
+  const references = fixture.golden.doubleTrackBySetup;
+  assert.ok(references, "Python exported four-wheel setup references");
+  const areas = [0, 2.8];
+  const [noDownforce, highDownforce] = await simulateBaselineCaps(
+    fixture,
+    [fixture.dynamicVehicle.maxSpeedMps, fixture.dynamicVehicle.maxSpeedMps],
+    () => {},
+    ["standard", "standard"],
+    [0.7, 0.7],
+    areas,
+    true,
+  );
+
+  for (const [run, area, key] of [
+    [noDownforce, areas[0], "area_0"],
+    [highDownforce, areas[1], "area_2.8"],
+  ]) {
+    const reference = references[key];
+    assert.ok(reference, `${key} Python four-wheel reference`);
+    assert.equal(reference.mu, 0.7);
+    assert.equal(reference.downforceCoefficientAreaM2, area);
+    assert.equal(run.gripMu, 0.7);
+    assert.equal(run.downforceAreaM2, area);
+    assert.equal(run.fourWheel, true);
+    assert.equal(run.outcome, "lap_complete", `${key} finishes the lap`);
+    close(run.lapTime, reference.lapTimeS, 0.001, `${key} lap time`);
+    assert.equal(run.frames.length - 1, reference.steps, `${key} step count`);
+
+    for (const sample of reference.snapshots) {
+      const frame = run.frames[sample.step];
+      assert.ok(frame, `${key}, step ${sample.step} replay frame exists`);
+      const label = `${key}, step ${sample.step}`;
+      close(frame[0], sample.elapsedS, 1e-9, `${label} clock`);
+      close(frame[1], sample.state.x, 0.01, `${label} x`);
+      close(frame[2], sample.state.y, 0.01, `${label} y`);
+      close(frame[3], sample.state.heading, 0.0001, `${label} heading`);
+      close(frame[4], sample.state.speed, 0.005, `${label} speed`);
+      close(frame[5], Math.max(sample.normalizedAction[1], 0), 0.002, `${label} throttle`);
+      close(frame[6], Math.max(-sample.normalizedAction[1], 0), 0.002, `${label} brake`);
+      close(frame[7], sample.progressM, 0.01, `${label} progress`);
+      close(frame[8], Math.max(...sample.wheelUtilization), 0.000002, `${label} peak wheel utilization`);
+      close(frame[9], sample.frontNormalLoadN, 1, `${label} front axle load`);
+      close(frame[10], sample.rearNormalLoadN, 1, `${label} rear axle load`);
+      close(frame[11], sample.downforceN, 0.05, `${label} downforce`);
+
+      for (let wheel = 0; wheel < 4; wheel += 1) {
+        close(frame[12 + wheel], sample.wheelNormalLoadsN[wheel], 1, `${label} wheel ${wheel} load`);
+        close(frame[16 + wheel], sample.wheelUtilization[wheel], 0.000002, `${label} wheel ${wheel} utilization`);
+      }
+      close(
+        frame[12] + frame[13],
+        sample.frontNormalLoadN,
+        1,
+        `${label} front axle load conservation`,
+      );
+      close(
+        frame[14] + frame[15],
+        sample.rearNormalLoadN,
+        1,
+        `${label} rear axle load conservation`,
+      );
+    }
+    const terminal = reference.snapshots.find((sample) => sample.termination !== null);
+    assert.ok(terminal, `${key} has a terminal sample`);
+    assert.equal(terminal.termination, "lap_complete");
+    assert.equal(terminal.crossing, "forward");
+  }
+});
+
 test("legacy fixtures retain the zero-road-load benchmark", async () => {
   const { setups, ...legacyFixture } = fixture;
   const [slow, fast] = await simulateBaselineCaps(legacyFixture, [12, 32], () => {});

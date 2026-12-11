@@ -36,6 +36,13 @@ export interface DownforceConfig {
   airDensityKgM3: number;
 }
 
+export interface DoubleTrackConfig {
+  schemaVersion: 1;
+  frontTrackWidthM: number;
+  rearTrackWidthM: number;
+  frontRollDistribution: number;
+}
+
 export interface DynamicState {
   x: number;
   y: number;
@@ -69,6 +76,16 @@ interface TireForceResult extends AxleNormalLoads {
   fyRear: number;
   frontUtil: number;
   rearUtil: number;
+}
+
+export type WheelValues = [number, number, number, number];
+
+interface FourWheelResult extends AxleNormalLoads {
+  fx: number;
+  fy: number;
+  yawMoment: number;
+  wheelLoadsN: WheelValues;
+  wheelUtilization: WheelValues;
 }
 
 const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, x));
@@ -147,6 +164,108 @@ function computeTireForces(
   };
 }
 
+function clipWheel(fx: number, fy: number, normalN: number, mu: number): { fx: number; fy: number; utilization: number } {
+  return clipAxle(fx, fy, normalN, mu);
+}
+
+function computeFourWheelForces(
+  state: DynamicState,
+  control: DynamicControl,
+  vehicle: DynamicVehicleConfig,
+  grip: GripConfig,
+  mu: number,
+  doubleTrack: DoubleTrackConfig,
+  downforce?: DownforceConfig,
+): FourWheelResult {
+  const wheelbase = wheelbaseM(vehicle);
+  const { massKg: mass, frontAxleDistanceM: lf, rearAxleDistanceM: lr } = vehicle;
+  const yFront = doubleTrack.frontTrackWidthM / 2;
+  const yRear = doubleTrack.rearTrackWidthM / 2;
+  const yPositions: WheelValues = [yFront, -yFront, yRear, -yRear];
+  const xFromRear: WheelValues = [wheelbase, wheelbase, 0, 0];
+  const xFromCg: WheelValues = [lf, lf, -lr, -lr];
+  const cornering: WheelValues = [
+    vehicle.frontCorneringStiffnessNPerRad / 2,
+    vehicle.frontCorneringStiffnessNPerRad / 2,
+    vehicle.rearCorneringStiffnessNPerRad / 2,
+    vehicle.rearCorneringStiffnessNPerRad / 2,
+  ];
+  const rawFx = mass * control.acceleration / 4;
+  const demandFx: WheelValues = [rawFx, rawFx, rawFx, rawFx];
+  const demandFy: WheelValues = [0, 0, 0, 0];
+  for (let i = 0; i < 4; i += 1) {
+    const vxWheel = state.vx - state.yawRate * yPositions[i];
+    const vyWheel = state.vy + xFromRear[i] * state.yawRate;
+    const slip = i < 2
+      ? control.steering - Math.atan2(vyWheel, Math.max(vxWheel, 0))
+      : -Math.atan2(vyWheel, Math.max(vxWheel, 0));
+    demandFy[i] = cornering[i] * slip;
+  }
+
+  const downforceN = downforce
+    ? 0.5 * downforce.airDensityKgM3 * downforce.coefficientAreaM2 * Math.max(state.vx, 0) ** 2
+    : 0;
+  const frontBase = mass * grip.gravityMps2 * grip.frontStaticLoadFraction
+    + downforceN * (downforce?.frontBalance ?? grip.frontStaticLoadFraction);
+  const rearBase = mass * grip.gravityMps2 * (1 - grip.frontStaticLoadFraction)
+    + downforceN * (1 - (downforce?.frontBalance ?? grip.frontStaticLoadFraction));
+
+  const tireBodyForces = (loads: WheelValues) => {
+    const fx: WheelValues = [0, 0, 0, 0];
+    const fy: WheelValues = [0, 0, 0, 0];
+    const util: WheelValues = [0, 0, 0, 0];
+    for (let i = 0; i < 4; i += 1) {
+      const clipped = clipWheel(demandFx[i], demandFy[i], loads[i], mu);
+      util[i] = clipped.utilization;
+      if (i < 2) {
+        const c = Math.cos(control.steering);
+        const s = Math.sin(control.steering);
+        fx[i] = clipped.fx * c - clipped.fy * s;
+        fy[i] = clipped.fx * s + clipped.fy * c;
+      } else {
+        fx[i] = clipped.fx;
+        fy[i] = clipped.fy;
+      }
+    }
+    return { fx, fy, util };
+  };
+
+  const preliminaryLoads: WheelValues = [frontBase / 2, frontBase / 2, rearBase / 2, rearBase / 2];
+  const preliminary = tireBodyForces(preliminaryLoads);
+  const preliminaryFx = preliminary.fx.reduce((sum, value) => sum + value, 0);
+  const preliminaryFy = preliminary.fy.reduce((sum, value) => sum + value, 0);
+  const transferXRaw = preliminaryFx * (grip.centerOfGravityHeightM ?? 0) / wheelbase;
+  const transferX = clamp(transferXRaw, -rearBase, frontBase);
+  const loadedFrontBase = frontBase - transferX;
+  const loadedRearBase = rearBase + transferX;
+  const lateralMoment = mass * (preliminaryFy / mass) * (grip.centerOfGravityHeightM ?? 0);
+  const transferFrontRaw = doubleTrack.frontRollDistribution * lateralMoment / doubleTrack.frontTrackWidthM;
+  const transferRearRaw = (1 - doubleTrack.frontRollDistribution) * lateralMoment / doubleTrack.rearTrackWidthM;
+  const transferFront = clamp(transferFrontRaw, -loadedFrontBase / 2, loadedFrontBase / 2);
+  const transferRear = clamp(transferRearRaw, -loadedRearBase / 2, loadedRearBase / 2);
+  const wheelLoadsN: WheelValues = [
+    loadedFrontBase / 2 - transferFront,
+    loadedFrontBase / 2 + transferFront,
+    loadedRearBase / 2 - transferRear,
+    loadedRearBase / 2 + transferRear,
+  ];
+  const actual = tireBodyForces(wheelLoadsN);
+  const fx = actual.fx.reduce((sum, value) => sum + value, 0);
+  const fy = actual.fy.reduce((sum, value) => sum + value, 0);
+  let yawMoment = 0;
+  for (let i = 0; i < 4; i += 1) yawMoment += xFromCg[i] * actual.fy[i] - yPositions[i] * actual.fx[i];
+  return {
+    fx,
+    fy,
+    yawMoment,
+    wheelLoadsN,
+    wheelUtilization: actual.util,
+    frontLoadN: wheelLoadsN[0] + wheelLoadsN[1],
+    rearLoadN: wheelLoadsN[2] + wheelLoadsN[3],
+    totalDownforceN: downforceN,
+  };
+}
+
 export function axleNormalLoads(
   state: DynamicState,
   control: DynamicControl,
@@ -154,17 +273,63 @@ export function axleNormalLoads(
   grip: GripConfig,
   mu: number,
   downforce?: DownforceConfig,
+  doubleTrack?: DoubleTrackConfig,
 ): AxleNormalLoads {
+  if (doubleTrack) {
+    const f = computeFourWheelForces(state, control, vehicle, grip, mu, doubleTrack, downforce);
+    return { frontLoadN: f.frontLoadN, rearLoadN: f.rearLoadN, totalDownforceN: f.totalDownforceN };
+  }
   const f = computeTireForces(state, control, vehicle, grip, mu, downforce);
   return { frontLoadN: f.frontLoadN, rearLoadN: f.rearLoadN, totalDownforceN: f.totalDownforceN };
 }
 
-export function axleUtilization(state: DynamicState, control: DynamicControl, vehicle: DynamicVehicleConfig, grip: GripConfig, mu: number, downforce?: DownforceConfig): AxleUtilization {
+export function axleUtilization(state: DynamicState, control: DynamicControl, vehicle: DynamicVehicleConfig, grip: GripConfig, mu: number, downforce?: DownforceConfig, doubleTrack?: DoubleTrackConfig): AxleUtilization {
+  if (doubleTrack) {
+    const f = computeFourWheelForces(state, control, vehicle, grip, mu, doubleTrack, downforce);
+    return { front: Math.max(f.wheelUtilization[0], f.wheelUtilization[1]), rear: Math.max(f.wheelUtilization[2], f.wheelUtilization[3]) };
+  }
   const f = computeTireForces(state, control, vehicle, grip, mu, downforce);
   return { front: f.frontUtil, rear: f.rearUtil };
 }
 
-function derivative(q: DynamicState, control: DynamicControl, vehicle: DynamicVehicleConfig, grip: GripConfig, mu: number, roadLoad: (speedMps: number) => number, downforce?: DownforceConfig): Derivative {
+export function wheelNormalLoads(
+  state: DynamicState,
+  control: DynamicControl,
+  vehicle: DynamicVehicleConfig,
+  grip: GripConfig,
+  mu: number,
+  doubleTrack: DoubleTrackConfig,
+  downforce?: DownforceConfig,
+): WheelValues {
+  return computeFourWheelForces(state, control, vehicle, grip, mu, doubleTrack, downforce).wheelLoadsN;
+}
+
+export function wheelUtilization(
+  state: DynamicState,
+  control: DynamicControl,
+  vehicle: DynamicVehicleConfig,
+  grip: GripConfig,
+  mu: number,
+  doubleTrack: DoubleTrackConfig,
+  downforce?: DownforceConfig,
+): WheelValues {
+  return computeFourWheelForces(state, control, vehicle, grip, mu, doubleTrack, downforce).wheelUtilization;
+}
+
+function derivative(q: DynamicState, control: DynamicControl, vehicle: DynamicVehicleConfig, grip: GripConfig, mu: number, roadLoad: (speedMps: number) => number, downforce?: DownforceConfig, doubleTrack?: DoubleTrackConfig): Derivative {
+  if (doubleTrack) {
+    const f = computeFourWheelForces(q, control, vehicle, grip, mu, doubleTrack, downforce);
+    const yawAcc = f.yawMoment / vehicle.yawInertiaKgM2;
+    const vxSafe = Math.max(q.vx, 0);
+    return [
+      vxSafe * Math.cos(q.heading) - q.vy * Math.sin(q.heading),
+      vxSafe * Math.sin(q.heading) + q.vy * Math.cos(q.heading),
+      q.yawRate,
+      f.fx / vehicle.massKg - roadLoad(vxSafe) + q.yawRate * q.vy + q.yawRate ** 2 * vehicle.rearAxleDistanceM,
+      f.fy / vehicle.massKg - q.yawRate * vxSafe - yawAcc * vehicle.rearAxleDistanceM,
+      yawAcc,
+    ];
+  }
   const f = computeTireForces(q, control, vehicle, grip, mu, downforce);
   const yawAcc = (vehicle.frontAxleDistanceM * f.fyFront - vehicle.rearAxleDistanceM * f.fyRear) / vehicle.yawInertiaKgM2;
   const vxSafe = Math.max(q.vx, 0);
@@ -191,16 +356,17 @@ export function dynamicGripStep(
   dtS: number,
   roadLoad: (speedMps: number) => number,
   downforce?: DownforceConfig,
+  doubleTrack?: DoubleTrackConfig,
 ): DynamicState {
   const n = Math.ceil(dtS / 0.02);
   const h = dtS / n;
   let q = state;
   for (let i = 0; i < n; i += 1) {
     // Evaluate road resistance from stage v_x independently at each RK4 stage.
-    const k1 = derivative(q, control, vehicle, grip, mu, roadLoad, downforce);
-    const k2 = derivative(plus(q, k1, h / 2), control, vehicle, grip, mu, roadLoad, downforce);
-    const k3 = derivative(plus(q, k2, h / 2), control, vehicle, grip, mu, roadLoad, downforce);
-    const k4 = derivative(plus(q, k3, h), control, vehicle, grip, mu, roadLoad, downforce);
+    const k1 = derivative(q, control, vehicle, grip, mu, roadLoad, downforce, doubleTrack);
+    const k2 = derivative(plus(q, k1, h / 2), control, vehicle, grip, mu, roadLoad, downforce, doubleTrack);
+    const k3 = derivative(plus(q, k2, h / 2), control, vehicle, grip, mu, roadLoad, downforce, doubleTrack);
+    const k4 = derivative(plus(q, k3, h), control, vehicle, grip, mu, roadLoad, downforce, doubleTrack);
     q = {
       x: q.x + h / 6 * (k1[0] + 2 * k2[0] + 2 * k3[0] + k4[0]),
       y: q.y + h / 6 * (k1[1] + 2 * k2[1] + 2 * k3[1] + k4[1]),

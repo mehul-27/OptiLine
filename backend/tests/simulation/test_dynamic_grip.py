@@ -9,7 +9,10 @@ from optiline.core.simulation.dynamic import (
     run_dynamic_steps,
     step_dynamic_bicycle,
     tyre_utilization,
+    wheel_normal_loads,
+    wheel_tyre_utilization,
 )
+from optiline.core.vehicle.double_track import DoubleTrackConfig
 from optiline.core.vehicle.downforce import DownforceConfig
 from optiline.core.vehicle.dynamic_config import DynamicSimulationConfig, DynamicVehicleConfig
 from optiline.core.vehicle.dynamic_state import DynamicVehicleState
@@ -50,6 +53,17 @@ def grip(mu: float = 0.5) -> TyreGripConfig:
 
 def sim(dt_s: float = 0.1) -> DynamicSimulationConfig:
     return DynamicSimulationConfig(dt_s=dt_s, integration_method="rk4")
+
+
+def double_track(**overrides: object) -> DoubleTrackConfig:
+    values: dict[str, object] = {
+        "schema_version": 1,
+        "front_track_width_m": 1.6,
+        "rear_track_width_m": 1.6,
+        "front_roll_distribution": 0.5,
+    }
+    values.update(overrides)
+    return DoubleTrackConfig.model_validate(values)
 
 
 def state(
@@ -279,3 +293,86 @@ def test_downforce_scales_with_speed_squared_and_front_aero_balance() -> None:
         config.mass_kg * parameters.gravity_mps2 + high_aero_n,
         abs=1e-7,
     )
+
+
+def test_four_wheel_loads_conserve_and_are_symmetric_on_a_straight() -> None:
+    config = vehicle()
+    parameters = grip(0.7)
+    tracks = double_track()
+    loads = wheel_normal_loads(
+        state(v_x=20.0), control(), config, parameters, double_track=tracks
+    )
+    axle_front, axle_rear = axle_normal_loads(
+        state(v_x=20.0), control(), config, parameters
+    )
+
+    front_left, front_right, rear_left, rear_right = loads
+    assert front_left == pytest.approx(front_right, abs=1e-8)
+    assert rear_left == pytest.approx(rear_right, abs=1e-8)
+    assert front_left + front_right == pytest.approx(axle_front, abs=1e-7)
+    assert rear_left + rear_right == pytest.approx(axle_rear, abs=1e-7)
+    assert sum(loads) == pytest.approx(config.mass_kg * parameters.gravity_mps2, abs=1e-7)
+
+
+def test_left_turn_transfers_load_to_right_and_mirrors_exactly() -> None:
+    config = vehicle()
+    parameters = grip(0.7)
+    tracks = double_track()
+    initial = state(v_x=16.0)
+    left_turn = control(steering=0.025)
+    right_turn = control(steering=-0.025)
+    left_loads = wheel_normal_loads(
+        initial, left_turn, config, parameters, double_track=tracks
+    )
+    right_loads = wheel_normal_loads(
+        initial, right_turn, config, parameters, double_track=tracks
+    )
+
+    assert left_loads[1] > left_loads[0]
+    assert left_loads[3] > left_loads[2]
+    assert right_loads[0] > right_loads[1]
+    assert right_loads[2] > right_loads[3]
+    assert right_loads == pytest.approx(
+        (left_loads[1], left_loads[0], left_loads[3], left_loads[2]), abs=1e-7
+    )
+    assert sum(left_loads) == pytest.approx(sum(right_loads), abs=1e-7)
+
+
+def test_four_wheel_braking_load_transfer_and_yaw_response() -> None:
+    config = vehicle()
+    parameters = grip(0.7)
+    tracks = double_track()
+    initial = state(v_x=16.0)
+    turn_brake = control(steering=0.025, acceleration=-2.0)
+    straight_accelerate = control(acceleration=2.0)
+    turn_brake_loads = wheel_normal_loads(
+        initial, turn_brake, config, parameters, double_track=tracks
+    )
+    accelerate_loads = wheel_normal_loads(
+        initial, straight_accelerate, config, parameters, double_track=tracks
+    )
+
+    assert turn_brake_loads[0] + turn_brake_loads[1] > (
+        accelerate_loads[0] + accelerate_loads[1]
+    )
+    assert turn_brake_loads[1] > turn_brake_loads[0]
+    assert sum(turn_brake_loads) == pytest.approx(
+        config.mass_kg * parameters.gravity_mps2, abs=1e-7
+    )
+    wheel_usage = wheel_tyre_utilization(
+        initial, turn_brake, config, parameters, None, tracks
+    )
+    assert len(wheel_usage) == 4
+    assert all(0.0 <= value <= 1.0 for value in wheel_usage)
+
+    final = run_dynamic_steps(
+        initial,
+        [turn_brake] * 20,
+        config,
+        sim(0.05),
+        tyre_grip=parameters,
+        double_track=tracks,
+    )[-1]
+    assert final.v_x_mps < initial.v_x_mps
+    assert final.yaw_rate_radps > 0.0
+    assert math.isfinite(final.v_y_mps)

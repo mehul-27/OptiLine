@@ -90,6 +90,14 @@ h2 { font: 800 clamp(22px, 2.4vw, 31px)/1.12 var(--display); letter-spacing: -.0
 .driven-line { fill: none; stroke: #ff5347; stroke-width: 2.5; stroke-linecap: round; }
 .gate { fill: var(--gold); stroke: var(--carbon); stroke-width: 1; }
 .car { fill: #ff493e; stroke: #fff4e4; stroke-width: 1.2; stroke-linejoin: round; }
+.map-delta {
+  position: absolute; inset: 12px auto auto 14px; display: grid; gap: 4px;
+  padding: 7px 10px; color: var(--paper); background: var(--carbon); border: 1px solid #f2ece066;
+  pointer-events: none; font: 600 10px var(--mono); font-variant-numeric: tabular-nums;
+}
+.map-delta strong { font-size: clamp(15px, 2vw, 21px); }
+.map-delta.ahead strong { color: #a9ddbe; }
+.map-delta.behind strong { color: #fac273; }
 .map-legend {
   position: absolute; bottom: 13px; left: 15px; display: flex; align-items: center; gap: 7px;
   font: 500 10px var(--mono); color: #e1d8ca;
@@ -134,9 +142,13 @@ meter::-moz-meter-bar { background: var(--signal); }
 .trace-speed { fill: none; stroke: #285673; stroke-width: 1.5; }
 .speed-cap-line { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 3; }
 .speed-trace + .telemetry-title { margin-top: 9px; padding-top: 9px; }
-.axle-loads dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 9px 0; }
-.axle-loads dt { color: var(--muted); font: 500 10px var(--mono); text-transform: uppercase; }
-.axle-loads dd { margin: 3px 0 0; font: 700 13px var(--mono); }
+.axle-loads dl, .wheel-loads dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 9px 0; }
+.axle-loads dt, .wheel-loads dt { color: var(--muted); font: 500 10px var(--mono); text-transform: uppercase; }
+.axle-loads dd, .wheel-loads dd { margin: 3px 0 0; font: 700 13px var(--mono); }
+.wheel-loads dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.wheel-loads dl > div { padding: 6px 8px; background: var(--paper-dark); }
+.wheel-loads dd { display: flex; justify-content: space-between; align-items: baseline; gap: 4px; }
+.wheel-loads small { color: var(--muted); }
 .axle-loads dl > div:last-child { text-align: right; }
 .axle-balance { height: 6px; background: #326989; }
 .axle-balance span { display: block; height: 100%; background: var(--red-dark); }
