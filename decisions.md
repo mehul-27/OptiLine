@@ -180,3 +180,9 @@ The named-circuit benchmark decisions below describe the original hand-drawn fix
 - **Show force capacity alongside wheel load and grip used.** Two tyres carrying different loads can both read 100% usage while delivering different amounts of force.
 - **Check cornering and braking separately from Silverstone.** On a 45.72 m radius the calculated steady cornering limit falls from 0.869 g to 0.852 g with 150 kg of ballast. The stock model takes 42.9 m to stop from 60 mph, compared with 32.9 m in the comparable soft-top Club road test. [MotorTrend road test](https://www.motortrend.com/reviews/2024-mazda-mx-5-miata-rf-club-first-test-review)
 - **Repeat the Silverstone ballast comparison with stock grip and aero.** The 150 kg penalty rises from 1.157 s with linear grip to 2.795 s with load sensitivity. With the new model, grip 1.00 and 150 kg still beats the stock car by 9.280 s.
+
+## Driven lines and apex replay
+
+- **Draw the recorded path at circuit scale with a turn close-up.** Derive turn windows from mapped curvature and mark the sample nearest the inside edge in each window. Generic turn labels keep the markers tied to the simulator geometry.
+- **Plot lateral position against lap distance.** Using the track direction for left and right makes the width trace meaningful even when the car yaws. Comparison can match the two cars by distance.
+- **Run single laps through the same replay tools.** The sandbox can simulate one setup and show its entry, apex, and exit without needing another run.

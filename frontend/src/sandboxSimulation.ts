@@ -765,7 +765,8 @@ export async function simulateBaselineCaps(
   gearSetupIds?: [GearSetupId, GearSetupId],
   carId?: string,
   ballastKg?: [number, number],
-): Promise<[SandboxRun, SandboxRun]> {
+  runCount: 1 | 2 = 2,
+): Promise<[SandboxRun, SandboxRun?]> {
   if (fixture.schemaVersion !== 1) throw new Error("Unsupported sandbox fixture schema");
   if (fixture.centerline.points.length !== fixture.centerline.curvature.length) throw new Error("Centerline curvature length mismatch");
   if (fixture.baselinePath.samples.length < 4) throw new Error("Baseline path is missing");
@@ -883,6 +884,7 @@ export async function simulateBaselineCaps(
     }
   }
   const first = await simulateRun(fixture, caps[0], setupIds[0], effectiveGrips?.[0], effectiveDownforceAreas?.[0], fourWheel, selectedGearSetupIds?.[0], carId, ballastKg?.[0], 0, onProgress);
+  if (runCount === 1) return [first];
   const second = await simulateRun(fixture, caps[1], setupIds[1], effectiveGrips?.[1], effectiveDownforceAreas?.[1], fourWheel, selectedGearSetupIds?.[1], carId, ballastKg?.[1], 1, onProgress);
   return [first, second];
 }

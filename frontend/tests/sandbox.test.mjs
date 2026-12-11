@@ -513,6 +513,16 @@ test("legacy fixtures retain the zero-road-load benchmark", async () => {
   }
 });
 
+test("a single-run request simulates only the first setup", async () => {
+  const reported = [];
+  const runs = await simulateBaselineCaps({ ...fixture, maxSteps: 1 }, [12, 32],
+    ({ index }) => reported.push(index), undefined, undefined, undefined, false, undefined, undefined, undefined, 1);
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0].speedCapMps, 12);
+  assert.ok(reported.length > 0);
+  assert.ok(reported.every((index) => index === 0));
+});
+
 test("episode limit produces a timeout without a lap time", async () => {
   const [first, second] = await simulateBaselineCaps({ ...fixture, maxSteps: 1 }, [12, 32], () => {});
   for (const run of [first, second]) {

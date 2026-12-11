@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
 import { usePlayback } from "./usePlayback";
+import { RacingLineMap } from "./RacingLineMap";
 import { formatSpeed } from "./speed";
-import { deltaAtSharedDistance, firstPassages } from "./lapDelta";
+import { deltaAtSharedDistance, firstPassages, passageTime } from "./lapDelta";
 import { wheelGripCapacityN, type GripConfig } from "./sandboxDynamics";
 
 type Point = [number, number];
@@ -34,9 +35,6 @@ export type Replay = {
   runs: Record<string, Run>;
 };
 
-const mapWidth = 760;
-const mapHeight = 390;
-
 function clock(time: number): string {
   const tenths = Math.floor(time * 10 + 1e-7);
   const minutes = Math.floor(tenths / 600);
@@ -59,82 +57,6 @@ function getFrame(frames: Frame[], dt: number, time: number): Frame {
     after[16], after[17], after[18], after[19],
     after[20], after[21],
   ];
-}
-
-function Circuit({ replay, run, frame, otherRun, otherFrame, focus, lapDelta }: {
-  replay: Replay;
-  run: Run;
-  frame: Frame;
-  otherRun?: Run;
-  otherFrame?: Frame;
-  focus: string;
-  lapDelta: number | null;
-}) {
-  const mesh = useMemo(() => {
-    const { outer, inner, gate } = replay.track;
-    const xs = outer.map(([x]) => x);
-    const ys = outer.map(([, y]) => y);
-    const minX = Math.min(...xs);
-    const maxX = Math.max(...xs);
-    const minY = Math.min(...ys);
-    const maxY = Math.max(...ys);
-    const scale = Math.min((mapWidth - 88) / (maxX - minX), (mapHeight - 66) / (maxY - minY));
-    const project = (x: number, y: number): Point => [
-      mapWidth / 2 + (x - (minX + maxX) / 2) * scale,
-      mapHeight / 2 - (y - (minY + maxY) / 2) * scale,
-    ];
-    const path = (points: Point[]) => points.map(([x, y], index) => {
-      const [sx, sy] = project(x, y);
-      return `${index === 0 ? "M" : "L"}${sx.toFixed(2)} ${sy.toFixed(2)}`;
-    }).join(" ");
-    return {
-      project,
-      course: `${path(outer)}Z ${path(inner)}Z`,
-      trail: path(run.frames.map(([, x, y]) => [x, y])),
-      otherTrail: otherRun && path(otherRun.frames.map(([, x, y]) => [x, y])),
-      gate: gate.line.map(([x, y]) => project(x, y)),
-    };
-  }, [replay, run, otherRun]);
-  const [a, b] = mesh.gate;
-  const trail = (sample: Frame, vehicleRun: Run, path: string, alternate = false) => {
-    const ratio = Math.max(0, Math.min(1, sample[7] / Math.max(1, vehicleRun.frames.at(-1)![7])));
-    return ratio > 0 && (
-      <path d={path} className={alternate ? "driven-line alternate" : "driven-line"}
-        pathLength="1" strokeDasharray={`${ratio} 1`} />
-    );
-  };
-  const car = (sample: Frame, alternate = false) => {
-    const [x, y] = mesh.project(sample[1], sample[2]);
-    return (
-      <g transform={`translate(${x} ${y}) rotate(${-sample[3] * 180 / Math.PI})`}>
-        <path className={alternate ? "car alternate" : "car"} d="M 10 0 L -7 -5 L -4 0 L -7 5 Z" />
-      </g>
-    );
-  };
-  return (
-    <div className="map">
-      <svg viewBox={`0 0 ${mapWidth} ${mapHeight}`} role="img" aria-label={`${replay.name} circuit and vehicle position`}>
-        <path d={mesh.course} className="course" fillRule="evenodd" />
-        <path d={mesh.trail} className="recorded-line" />
-        {trail(frame, run, mesh.trail)}
-        {otherRun && otherFrame && mesh.otherTrail && trail(otherFrame, otherRun, mesh.otherTrail, true)}
-        <circle cx={(a[0] + b[0]) / 2} cy={(a[1] + b[1]) / 2} r="4.5" className="gate" />
-        <g className="vehicle-markers">
-          {focus === "b" ? <>{car(frame)}{otherFrame && car(otherFrame, true)}</>
-            : <>{otherFrame && car(otherFrame, true)}{car(frame)}</>}
-        </g>
-      </svg>
-      {lapDelta !== null && <div className={`map-delta${lapDelta < -0.0005 ? " ahead" : lapDelta > 0.0005 ? " behind" : ""}`} role="group" aria-label="Lap delta, run B versus run A">
-        <span>Lap delta · B vs A</span>
-        <strong>{Math.abs(lapDelta) < 0.0005 ? "0.000" : `${lapDelta > 0 ? "+" : "−"}${Math.abs(lapDelta).toFixed(3)}`}&nbsp;s</strong>
-      </div>}
-      <div className="map-legend">
-        <span className="car-key" /> {otherRun ? run.label : "Vehicle"}
-        {otherRun && <><span className="car-key alternate" /> {otherRun.label}</>}
-        <span className="gate-key" /> Start/finish
-      </div>
-    </div>
-  );
 }
 
 function SpeedTrace({ run, time, duration }: { run: Run; time: number; duration: number }) {
@@ -258,12 +180,16 @@ export function ReplayPlayer({ replay, run, comparison, compact = false }: {
   replay: Replay; run: Run; comparison?: Run; compact?: boolean;
 }) {
   const [rate, setRate] = useState(10);
-  const [focus, setFocus] = useState("a");
-  const duration = Math.max(run.frames.at(-1)![0], comparison?.frames.at(-1)?.[0] ?? 0);
-  const { time, playing, playPause, stop, rewind, seek } = usePlayback(duration, rate);
+  const [focus, setFocus] = useState<"a" | "b">("a");
+  const [matchDistance, setMatchDistance] = useState(false);
+  const primaryDuration = run.frames.at(-1)![0];
+  const replayDuration = Math.max(primaryDuration, comparison?.frames.at(-1)?.[0] ?? 0);
+  const duration = matchDistance ? primaryDuration : replayDuration;
+  const { time, playing, playPause, pause, stop, rewind, seek } = usePlayback(duration, rate);
   const primaryFrame = getFrame(run.frames, replay.dt, time);
-  const comparisonFrame = comparison && getFrame(comparison.frames, replay.dt, time);
   const passages = useMemo(() => comparison && [firstPassages(run.frames), firstPassages(comparison.frames)], [run, comparison]);
+  const comparisonTime = matchDistance && passages ? passageTime(passages[1], primaryFrame[7]) : time;
+  const comparisonFrame = comparison && getFrame(comparison.frames, replay.dt, comparisonTime);
   let lapDelta: number | null = null;
   if (comparison && comparisonFrame && passages) {
     lapDelta = time >= duration && run.lapTime !== null && comparison.lapTime !== null
@@ -272,7 +198,7 @@ export function ReplayPlayer({ replay, run, comparison, compact = false }: {
   }
   const activeRun = focus === "b" && comparison ? comparison : run;
   const frame = focus === "b" && comparisonFrame ? comparisonFrame : primaryFrame;
-  const finished = time >= activeRun.frames.at(-1)![0];
+  const finished = frame[0] >= activeRun.frames.at(-1)![0];
   const outcome = activeRun.outcome === "lap_complete" ? "Lap complete" : activeRun.outcome === "off_track" ? "Off track" : "Time limit";
   const distance = Math.max(0, frame[7]) / 1000;
   const atCap = !finished && activeRun.manualSpeedLimit !== false && frame[4] >= activeRun.speedCapMps - 0.005;
@@ -287,7 +213,14 @@ export function ReplayPlayer({ replay, run, comparison, compact = false }: {
             <h2>{replay.name}</h2>
             <span className="panel-meta">{(replay.lengthM / 1000).toFixed(3)} km</span>
           </div>
-          <Circuit replay={replay} run={run} frame={primaryFrame} otherRun={comparison} otherFrame={comparisonFrame} focus={focus} lapDelta={lapDelta} />
+          <RacingLineMap replay={replay} run={run} frame={primaryFrame} otherRun={comparison} otherFrame={comparisonFrame}
+            focus={focus} lapDelta={lapDelta} matchDistance={matchDistance} onMatchDistance={setMatchDistance}
+            onSeek={(nextTime, source) => {
+              pause();
+              seek(matchDistance && source === "b" && passages && comparison
+                ? passageTime(passages[0], getFrame(comparison.frames, replay.dt, nextTime)[7])
+                : nextTime);
+            }} />
         </section>
         <section className="telemetry-panel" aria-label="Vehicle telemetry">
           <div className="panel-heading"><h2>Vehicle <em>Telemetry</em></h2></div>
@@ -295,7 +228,7 @@ export function ReplayPlayer({ replay, run, comparison, compact = false }: {
             {comparison && (
               <label className="telemetry-run">
                 Show telemetry for
-                <select value={focus} onChange={(event) => setFocus(event.target.value)}>
+                <select value={focus} onChange={(event) => setFocus(event.target.value === "b" ? "b" : "a")}>
                   <option value="a">{run.label}{run.setupLabel && ` · ${run.setupLabel}`}</option>
                   <option value="b">{comparison.label}{comparison.setupLabel && ` · ${comparison.setupLabel}`}</option>
                 </select>
@@ -323,8 +256,8 @@ export function ReplayPlayer({ replay, run, comparison, compact = false }: {
               <WheelLoads loads={[frame[12], frame[13], frame[14], frame[15]]} grips={[frame[16], frame[17], frame[18], frame[19]]} tyreModel={activeRun.tyreModel} />
             )}
             {!compact && <>
-              <SpeedTrace run={activeRun} time={time} duration={duration} />
-              <CommandTrace frames={activeRun.frames} time={time} duration={duration} />
+              <SpeedTrace run={activeRun} time={frame[0]} duration={replayDuration} />
+              <CommandTrace frames={activeRun.frames} time={frame[0]} duration={replayDuration} />
             </>}
             <div className="replay-status" role="status">
               <span>{finished ? outcome : playing ? "Playing" : time === 0 ? "Ready" : "Paused"}</span>
@@ -342,7 +275,7 @@ export function ReplayPlayer({ replay, run, comparison, compact = false }: {
           </button>
         </div>
         <div className="timeline">
-          <div className="time-labels"><label htmlFor="timeline">Timeline</label><span>{clock(time)} <i>/</i> {clock(duration)}</span></div>
+          <div className="time-labels"><label htmlFor="timeline">{matchDistance ? "Timeline · A" : "Timeline"}</label><span>{clock(time)} <i>/</i> {clock(duration)}</span></div>
           <input id="timeline" type="range" min="0" max={duration} step="0.1" value={time}
             aria-valuetext={`${clock(time)} of ${clock(duration)}`}
             onChange={(event) => seek(event.currentTarget.valueAsNumber)} />

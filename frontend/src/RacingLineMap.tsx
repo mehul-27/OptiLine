@@ -1,0 +1,219 @@
+import { useMemo, useState } from "react";
+import type { Frame, Replay, Run } from "./ReplayPlayer";
+import { analyzeRacingLine, type CornerWindow, type PathSample, type Point, type RunKey } from "./racingLine";
+import { formatSpeed } from "./speed";
+
+const width = 760;
+const height = 390;
+
+function svgPath(points: readonly Point[]) {
+  return points.map(([x, y], index) => `${index ? "L" : "M"}${x.toFixed(2)} ${y.toFixed(2)}`).join(" ");
+}
+
+function closestSample(samples: readonly PathSample[], target: number, field: "distanceM" | "timeS") {
+  if (!samples.length) return undefined;
+  if (field === "distanceM") return samples.reduce((best, sample) =>
+    Math.abs(sample.distanceM - target) < Math.abs(best.distanceM - target) ? sample : best);
+  let lo = 0;
+  let hi = samples.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (samples[mid][field] < target) lo = mid + 1;
+    else hi = mid;
+  }
+  const before = samples[lo - 1];
+  const after = samples[lo];
+  return before && target - before[field] <= after[field] - target ? before : after;
+}
+
+function viewport(corner: CornerWindow | undefined, project: (x: number, y: number) => Point) {
+  if (!corner) return { viewBox: `0 0 ${width} ${height}`, markerScale: 1 };
+  const { minX, maxX, minY, maxY } = corner.bounds;
+  const [left, top] = project(minX, maxY);
+  const [right, bottom] = project(maxX, minY);
+  const boxWidth = Math.max(26, (right - left) * 1.12, (bottom - top) * 1.12 * width / height);
+  const boxHeight = boxWidth * height / width;
+  const x = (right + left - boxWidth) / 2;
+  const y = (bottom + top - boxHeight) / 2;
+  return { viewBox: `${x} ${y} ${boxWidth} ${boxHeight}`, markerScale: boxWidth / width };
+}
+
+function OffsetChart({ primary, alternate, trackLength, current, corner, onDistance }: {
+  primary: PathSample[]; alternate?: PathSample[]; trackLength: number; current?: PathSample;
+  corner?: CornerWindow; onDistance: (distance: number) => void;
+}) {
+  const plot = useMemo(() => {
+    const extent = ({ leftEdgeM, rightEdgeM, lateralOffsetM }: PathSample) => Math.max(leftEdgeM, rightEdgeM, Math.abs(lateralOffsetM));
+    const edgeLimit = Math.max(1, ...primary.map(extent), ...(alternate ?? []).map(extent));
+    const x = (distanceM: number) => 8 + (width - 16) * Math.max(0, Math.min(1, distanceM / trackLength));
+    const y = (offset: number) => 36 - 26 * offset / edgeLimit;
+    const series = (samples: readonly PathSample[], offset: (s: PathSample) => number) => svgPath(samples.map((sample) => [x(sample.distanceM), y(offset(sample))]));
+    const reference = !alternate || primary.length >= alternate.length ? primary : alternate;
+    return {
+      x, y,
+      left: series(reference, (sample) => sample.leftEdgeM), right: series(reference, (sample) => -sample.rightEdgeM),
+      a: series(primary, (sample) => sample.lateralOffsetM),
+      b: alternate && series(alternate, (sample) => sample.lateralOffsetM),
+    };
+  }, [primary, alternate, trackLength]);
+  return (
+    <div className="line-offset">
+      <div className="line-offset-heading">
+        <span>Across the track</span>
+        {current && <span>{Math.abs(current.lateralOffsetM) < 0.05 ? "On centreline" : `${Math.abs(current.lateralOffsetM).toFixed(1)} m ${current.lateralOffsetM > 0 ? "left" : "right"} of centre`}</span>}
+      </div>
+      <div className="line-offset-plot">
+        <div className="line-offset-sides" aria-hidden="true"><span>Left edge</span><span>Right edge</span></div>
+        <svg viewBox={`0 0 ${width} 72`} role="img" aria-label="Driven line offset by lap distance. Left edge above, right edge below."
+        preserveAspectRatio="none" onClick={(event) => {
+          const rect = event.currentTarget.getBoundingClientRect();
+          const fraction = (event.clientX - rect.left) / rect.width;
+          onDistance(trackLength * Math.max(0, Math.min(1, (fraction * width - 8) / (width - 16))));
+        }}>
+        {corner && (corner.endDistanceM < corner.startDistanceM
+          ? [[corner.startDistanceM, trackLength], [0, corner.endDistanceM]]
+          : [[corner.startDistanceM, corner.endDistanceM]]).map(([start, end]) => (
+          <rect key={start} x={plot.x(start)} y="6" width={Math.max(1, plot.x(end) - plot.x(start))} height="60" className="line-offset-selected" />
+        ))}
+        <line x1="8" x2={width - 8} y1="36" y2="36" className="line-offset-centre" />
+        <path d={plot.left} className="line-offset-edge" />
+        <path d={plot.right} className="line-offset-edge" />
+        <path d={plot.a} className="line-offset-run" />
+        {plot.b && <path d={plot.b} className="line-offset-run alternate" />}
+        {current && <>
+          <line x1={plot.x(current.distanceM)} x2={plot.x(current.distanceM)} y1="3" y2="69" className="line-offset-cursor" />
+          <circle cx={plot.x(current.distanceM)} cy={plot.y(current.lateralOffsetM)} r="2.7" className="line-offset-dot" />
+        </>}
+        </svg>
+      </div>
+      <div className="line-offset-axis"><span>Start</span><span>{(trackLength / 1000).toFixed(2)} km</span></div>
+    </div>
+  );
+}
+
+export function RacingLineMap({ replay, run, frame, otherRun, otherFrame, focus, lapDelta, matchDistance, onMatchDistance, onSeek }: {
+  replay: Replay; run: Run; frame: Frame; otherRun?: Run; otherFrame?: Frame;
+  focus: RunKey; lapDelta: number | null; matchDistance: boolean;
+  onMatchDistance: (value: boolean) => void; onSeek: (time: number, source: RunKey) => void;
+}) {
+  const [selection, setSelection] = useState("");
+  const analysis = useMemo(() => analyzeRacingLine(replay, { a: run, b: otherRun }), [replay, run, otherRun]);
+  const corner = analysis.corners.find((value) => String(value.index) === selection);
+  const activeRun = focus === "b" && otherRun ? otherRun : run;
+  const activeLine = analysis.lineByRun[focus] ?? analysis.lineByRun.a ?? [];
+  const current = closestSample(activeLine, (focus === "b" && otherFrame ? otherFrame : frame)[0], "timeS");
+  const apex = corner?.apexByRun[focus];
+  const cornerSamples = corner?.samplesByRun[focus];
+  const exitReached = corner && (activeRun.outcome === "lap_complete" ||
+    (corner.startDistanceM < corner.endDistanceM && (activeLine.at(-1)?.distanceM ?? 0) >= corner.endDistanceM));
+  const mesh = useMemo(() => {
+    const { outer, inner, gate } = replay.track;
+    const xs = outer.map(([x]) => x);
+    const ys = outer.map(([, y]) => y);
+    const minX = Math.min(...xs);
+    const maxX = Math.max(...xs);
+    const minY = Math.min(...ys);
+    const maxY = Math.max(...ys);
+    const scale = Math.min((width - 88) / (maxX - minX), (height - 66) / (maxY - minY));
+    const project = (x: number, y: number): Point => [width / 2 + (x - (minX + maxX) / 2) * scale, height / 2 - (y - (minY + maxY) / 2) * scale];
+    const path = (points: readonly Point[]) => svgPath(points.map(([x, y]) => project(x, y)));
+    return {
+      project, course: `${path(outer)}Z ${path(inner)}Z`, gate: gate.line.map(([x, y]) => project(x, y)),
+      a: path(run.frames.map(([, x, y]) => [x, y])), b: otherRun && path(otherRun.frames.map(([, x, y]) => [x, y])),
+    };
+  }, [replay, run, otherRun]);
+  const view = useMemo(() => viewport(corner, mesh.project), [corner, mesh]);
+  const selectCorner = (value: string) => {
+    setSelection(value);
+    const selected = analysis.corners.find(({ index }) => String(index) === value);
+    const sample = selected?.apexByRun[focus] ?? selected?.samplesByRun[focus]?.[0];
+    if (sample) onSeek(sample.timeS, focus);
+  };
+  const marker = (sample: Frame, key: RunKey) => {
+    const [x, y] = mesh.project(sample[1], sample[2]);
+    return <g transform={`translate(${x} ${y}) rotate(${-sample[3] * 180 / Math.PI}) scale(${view.markerScale})`}>
+      <path className={key === "b" ? "car alternate" : "car"} d="M 10 0 L -7 -5 L -4 0 L -7 5 Z" />
+    </g>;
+  };
+  const pathApex = (runKey: RunKey) => {
+    const sample = corner?.apexByRun[runKey];
+    if (!sample) return null;
+    const [x, y] = mesh.project(sample.x, sample.y);
+    const shift = runKey === "a" ? -13 : 19;
+    const edge = sample.insideEdgePoint && mesh.project(...sample.insideEdgePoint);
+    return <g className={`line-apex${runKey === "b" ? " alternate" : ""}`}>
+      {edge && <line x1={x} y1={y} x2={edge[0]} y2={edge[1]} className="line-apex-clearance" />}
+      <g transform={`translate(${x} ${y}) scale(${view.markerScale})`}>
+        <circle r="9" />
+        <path d="M 0 -4 L 4 0 L 0 4 L -4 0 Z" />
+        <text x="8" y={shift}>{otherRun ? `${runKey.toUpperCase()} apex` : "Apex"}</text>
+      </g>
+    </g>;
+  };
+  const [a, b] = mesh.gate;
+  return (
+    <>
+      <div className="line-controls">
+        <span>Driven line</span>
+        {otherRun && <label className="line-sync"><input type="checkbox" checked={matchDistance} onChange={(event) => onMatchDistance(event.target.checked)} /> Match distance</label>}
+        {analysis.corners.length > 0 && <label>View
+          <select value={selection} onChange={(event) => selectCorner(event.target.value)}>
+            <option value="">Full lap</option>
+            {analysis.corners.map(({ index, label, direction }) => <option key={index} value={String(index)}>{label} · {direction}</option>)}
+          </select>
+        </label>}
+      </div>
+      <div className="map line-map">
+        <svg viewBox={view.viewBox} role="img" aria-label={corner ? `${corner.label} driven line and apex markers` : `${replay.name} full driven lap and vehicle position`}>
+          <path d={mesh.course} className="course" fillRule="evenodd" />
+          <path d={mesh.a} className="line-full" />
+          {mesh.b && <path d={mesh.b} className="line-full alternate" />}
+          {!corner && <circle cx={(a[0] + b[0]) / 2} cy={(a[1] + b[1]) / 2} r="4.5" className="gate" />}
+          {!corner && analysis.corners.map(({ index, label, apex: [x, y] }) => {
+            const [screenX, screenY] = mesh.project(x, y);
+            return <circle key={index} cx={screenX} cy={screenY} r="4" className="line-turn-dot" onClick={() => selectCorner(String(index))}>
+              <title>{label}</title>
+            </circle>;
+          })}
+          {corner && <>
+            {(exitReached ? ["entry", "exit"] : ["entry"]).map((point) => {
+              const sample = point === "entry" ? cornerSamples?.[0] : cornerSamples?.at(-1);
+              const [x, y] = sample ? mesh.project(sample.x, sample.y) : mesh.project(...(point === "entry" ? corner.entry : corner.exit));
+              return <g key={point} className="line-endpoint" transform={`translate(${x} ${y}) scale(${view.markerScale})`}>
+                <circle r="3" /><text x="8" y="-8">{point}</text>
+              </g>;
+            })}
+            {pathApex(focus === "b" ? "a" : "b")}{pathApex(focus)}
+          </>}
+          <g className="vehicle-markers">
+            {focus === "b" ? <>{marker(frame, "a")}{otherFrame && marker(otherFrame, "b")}</> : <>{otherFrame && marker(otherFrame, "b")}{marker(frame, "a")}</>}
+          </g>
+        </svg>
+        {lapDelta !== null && <div className={`map-delta${lapDelta < -0.0005 ? " ahead" : lapDelta > 0.0005 ? " behind" : ""}`} role="group" aria-label="Lap delta, run B versus run A">
+          <span>Lap delta · B vs A</span>
+          <strong>{Math.abs(lapDelta) < 0.0005 ? "0.000" : `${lapDelta > 0 ? "+" : "−"}${Math.abs(lapDelta).toFixed(3)}`}&nbsp;s</strong>
+        </div>}
+        <div className="map-legend">
+          <span className="car-key" /> {otherRun ? run.label : "Driven line"}
+          {otherRun && <><span className="car-key alternate" /> {otherRun.label}</>}
+          {!corner && <><span className="gate-key" /> Start/finish</>}
+        </div>
+      </div>
+      {corner && <div className="corner-readout">
+        {apex && cornerSamples?.length ? <>
+          <dl>
+            <div><dt>Entry speed</dt><dd>{formatSpeed(cornerSamples[0].speedMps)}</dd></div>
+            <div><dt>Apex speed</dt><dd><button type="button" onClick={() => onSeek(apex.timeS, focus)} title="Scrub to the recorded apex">{formatSpeed(apex.speedMps)}</button></dd></div>
+            <div><dt>Exit speed</dt><dd>{exitReached ? formatSpeed(cornerSamples[cornerSamples.length - 1].speedMps) : "—"}</dd></div>
+          </dl>
+          <p>At the apex · {Math.round(apex.brake * 100)}% brake{apex.insideClearanceM !== undefined && ` · ${apex.insideClearanceM.toFixed(1)} m from the inside edge`}</p>
+        </> : <p>No apex recorded for this run in this turn.</p>}
+      </div>}
+      {analysis.lineByRun.a?.length ? <OffsetChart primary={analysis.lineByRun.a} alternate={analysis.lineByRun.b}
+        trackLength={analysis.trackLengthM} current={current} corner={corner} onDistance={(distance) => {
+          const sample = closestSample(activeLine, distance, "distanceM");
+          if (sample) onSeek(sample.timeS, focus);
+        }} /> : null}
+    </>
+  );
+}

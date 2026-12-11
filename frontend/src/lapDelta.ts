@@ -13,7 +13,8 @@ export function firstPassages(frames: Frame[]): Passage[] {
   return passages;
 }
 
-function passageTime(passages: Passage[], distance: number): number {
+export function passageTime(passages: Passage[], distance: number): number {
+  distance = Math.max(0, Math.min(distance, passages[passages.length - 1].distance));
   let low = 0;
   let high = passages.length - 1;
   while (low < high) {

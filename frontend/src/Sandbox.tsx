@@ -16,10 +16,10 @@ type Fixture = {
 };
 type WorkerReply =
   | { type: "progress"; index: 0 | 1; fraction: number }
-  | { type: "result"; runs: [SandboxRun, SandboxRun] }
+  | { type: "result"; runs: [SandboxRun, SandboxRun?] }
   | { type: "error"; message: string };
 type SandboxRun = Run & { massKg: number };
-type Comparison = { replay: Replay; runs: [SandboxRun, SandboxRun]; id: number; ballastOnly: boolean };
+type SimulationResult = { replay: Replay; runs: [SandboxRun, ...SandboxRun[]]; id: number; ballastOnly: boolean };
 
 const caps = [12, 16, 20, 24, 28, 32, 140 / 3.6, 160 / 3.6, 180 / 3.6, 200 / 3.6];
 const gripOptions = [0.4, 0.55, 0.7, 0.85, 1, 1.2];
@@ -142,11 +142,12 @@ export function Sandbox() {
   const [loadError, setLoadError] = useState("");
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [advanced, setAdvanced] = useState(false);
+  const [runMode, setRunMode] = useState<"single" | "compare">("compare");
   const [draftA, setDraftA] = useState<RunSetup | null>(null);
   const [draftB, setDraftB] = useState<RunSetup | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState("");
-  const [result, setResult] = useState<Comparison | null>(null);
+  const [result, setResult] = useState<SimulationResult | null>(null);
   const sequence = useRef(0);
   const inflight = useRef<Worker | null>(null);
   const car = fixture?.vehiclePresets?.[carId];
@@ -199,7 +200,7 @@ export function Sandbox() {
       worker.onmessage = ({ data }: MessageEvent<WorkerReply>) => {
         if (inflight.current !== worker) return;
         if (data.type === "progress") {
-          setProgress(Math.min(1, (data.index + data.fraction) / 2));
+          setProgress(Math.min(1, runMode === "single" ? data.fraction : (data.index + data.fraction) / 2));
           return;
         }
         endTask();
@@ -208,17 +209,17 @@ export function Sandbox() {
           setError(data.message);
           return;
         }
-        const a = { ...data.runs[0], label: `A · ${speedLimitLabel(setupA.cap)}`, setupLabel: setupLabel(setupA), manualSpeedLimit: setupA.cap !== null, tyreModel: { config: car.gripConfig, referenceGrip: setupA.grip } };
-        const b = { ...data.runs[1], label: `B · ${speedLimitLabel(setupB.cap)}`, setupLabel: setupLabel(setupB), manualSpeedLimit: setupB.cap !== null, tyreModel: { config: car.gripConfig, referenceGrip: setupB.grip } };
+        const a = { ...data.runs[0], label: `${runMode === "compare" ? "A · " : ""}${speedLimitLabel(setupA.cap)}`, setupLabel: setupLabel(setupA), manualSpeedLimit: setupA.cap !== null, tyreModel: { config: car.gripConfig, referenceGrip: setupA.grip } };
+        const b = data.runs[1] && { ...data.runs[1], label: `B · ${speedLimitLabel(setupB.cap)}`, setupLabel: setupLabel(setupB), manualSpeedLimit: setupB.cap !== null, tyreModel: { config: car.gripConfig, referenceGrip: setupB.grip } };
         setResult({
           id: ++sequence.current,
-          runs: [a, b],
-          ballastOnly: setupA.ballast !== setupB.ballast && setupA.cap === setupB.cap && setupA.drag === setupB.drag &&
+          runs: b ? [a, b] : [a],
+          ballastOnly: Boolean(b) && setupA.ballast !== setupB.ballast && setupA.cap === setupB.cap && setupA.drag === setupB.drag &&
             setupA.grip === setupB.grip && setupA.downforce === setupB.downforce && setupA.gearing === setupB.gearing,
           replay: {
             schemaVersion: 1, name: "Silverstone", trackId: fixture.trackId,
             seed: fixture.seed, dt: fixture.dtS, lengthM, track: fixture.track,
-            runs: { a, b },
+            runs: b ? { a, b } : { a },
           },
         });
       };
@@ -228,7 +229,7 @@ export function Sandbox() {
         downforceAreas: [setupA.downforce, setupB.downforce],
         fourWheel: true,
         gearSetupIds: [setupA.gearing, setupB.gearing],
-        carId, ballastKg: [setupA.ballast, setupB.ballast],
+        carId, ballastKg: [setupA.ballast, setupB.ballast], runCount: runMode === "single" ? 1 : 2,
       });
     } catch (reason) {
       endTask();
@@ -250,10 +251,16 @@ export function Sandbox() {
         <p>{loadError || "Loading the Silverstone car…"}</p>
         {loadError && <button type="button" onClick={() => { setLoadError(""); setLoadAttempt(loadAttempt + 1); }}>Try again</button>}
       </div>}
-      {car && <form className="sandbox-controls" onSubmit={simulate}>
+      {car && <form className={`sandbox-controls${runMode === "single" ? " single" : ""}`} onSubmit={simulate}>
+        <div className="sandbox-options">
         <div className="view-modes" role="group" aria-label="Setup view">
           <button type="button" aria-pressed={!advanced} onClick={() => setAdvanced(false)}>Simple</button>
           <button type="button" aria-pressed={advanced} onClick={() => setAdvanced(true)}>Advanced</button>
+        </div>
+        <div className="view-modes run-modes" role="group" aria-label="Simulation mode">
+          <button type="button" disabled={progress !== null} aria-pressed={runMode === "single"} onClick={() => setRunMode("single")}>Single lap</button>
+          <button type="button" disabled={progress !== null} aria-pressed={runMode === "compare"} onClick={() => setRunMode("compare")}>Compare runs</button>
+        </div>
         </div>
         {advanced ? <>
         <div className="setup-hints">
@@ -263,27 +270,27 @@ export function Sandbox() {
           <p id="gearing-help"><strong>Gearing</strong> Short gears give the wheels more torque at the same engine RPM and reach shift points at lower speeds.</p>
         </div>
         <SetupControls run="A" setup={setupA} car={car} onChange={setDraftA} disabled={progress !== null} />
-        <SetupControls run="B" setup={setupB} car={car} onChange={setDraftB} disabled={progress !== null} />
+        {runMode === "compare" && <SetupControls run="B" setup={setupB} car={car} onChange={setDraftB} disabled={progress !== null} />}
         </> : <>
           <SetupSummary run="A" setup={setupA} car={car} />
-          <SetupSummary run="B" setup={setupB} car={car} />
+          {runMode === "compare" && <SetupSummary run="B" setup={setupB} car={car} />}
         </>}
         <div className="sandbox-actions">
-          <button className="run-button" type="submit" disabled={progress !== null}>Run comparison</button>
+          <button className="run-button" type="submit" disabled={progress !== null}>{runMode === "single" ? "Run lap" : "Run comparison"}</button>
           {progress !== null && <button type="button" className="cancel-run" onClick={() => { endTask(); setProgress(null); }}>Cancel</button>}
         </div>
       </form>}
       {progress !== null && <div className="simulation-progress" role="status">
-        <span>Simulating both laps in this browser</span>
+        <span>{runMode === "single" ? "Simulating one lap in this browser" : "Simulating both laps in this browser"}</span>
         <progress aria-label="Simulation progress" max="1" value={progress} />
       </div>}
       {error && <p className="simulation-error" role="alert">{error}</p>}
       {result && car ? <>
         {result.ballastOnly && <p className="comparison-note">Same car and setup. Only ballast differs.</p>}
-        <div className="comparison-results" aria-label="Lap comparison results">
+        <div className={`comparison-results${result.runs.length === 1 ? " single" : ""}`} aria-label={result.runs.length === 1 ? "Lap results" : "Lap comparison results"}>
           {result.runs.map((run, index) => {
             const { peakSpeedMps, peakDownforceN, brakeTime, capThrottle, gripLimitTime, peakGripUnderBraking, result: lapResult, timeToTarget, shifts } = metrics(run);
-            const otherTime = result.runs[1 - index].lapTime;
+            const otherTime = result.runs[1 - index]?.lapTime ?? null;
             const gap = run.lapTime !== null && otherTime !== null ? run.lapTime - otherTime : null;
             return (
               <section className={`result-card ${index === 1 ? "alternate" : ""}`} key={run.label}>

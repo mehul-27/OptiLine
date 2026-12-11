@@ -4,6 +4,7 @@ export interface PlaybackControls {
   time: number;
   playing: boolean;
   playPause: () => void;
+  pause: () => void;
   stop: () => void;
   seek: (time: number) => void;
   rewind: () => void;
@@ -33,6 +34,8 @@ export function usePlayback(duration: number, speed: number): PlaybackControls {
     setPlaying(false);
     updateTime(0);
   }, [updateTime]);
+
+  const pause = useCallback(() => setPlaying(false), []);
 
   const rewind = useCallback(() => {
     updateTime(0);
@@ -77,5 +80,5 @@ export function usePlayback(duration: number, speed: number): PlaybackControls {
     return () => window.cancelAnimationFrame(frameId);
   }, [playing, safeDuration, safeSpeed, updateTime]);
 
-  return { time, playing, playPause, stop, seek, rewind };
+  return { time, playing, playPause, pause, stop, seek, rewind };
 }
