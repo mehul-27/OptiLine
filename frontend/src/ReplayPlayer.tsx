@@ -4,16 +4,10 @@ import { RacingLineMap } from "./RacingLineMap";
 import { formatSpeed } from "./speed";
 import { deltaAtSharedDistance, firstPassages, passageTime } from "./lapDelta";
 import { wheelGripCapacityN, type GripConfig } from "./sandboxDynamics";
+import type { ReplayFrame } from "./sandboxSimulation";
 
 type Point = [number, number];
-export type Frame = [
-  time: number, x: number, y: number, heading: number, speed: number,
-  throttle: number, brake: number, progress: number, tyreUtilization?: number,
-  frontLoadN?: number, rearLoadN?: number, downforceN?: number,
-  frontLeftLoadN?: number, frontRightLoadN?: number, rearLeftLoadN?: number, rearRightLoadN?: number,
-  frontLeftGrip?: number, frontRightGrip?: number, rearLeftGrip?: number, rearRightGrip?: number,
-  gear?: number, engineRpm?: number,
-];
+export type Frame = ReplayFrame;
 export type Run = {
   label: string;
   outcome: string;

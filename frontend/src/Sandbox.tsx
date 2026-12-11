@@ -1,30 +1,17 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ReplayPlayer, type Replay, type Run } from "./ReplayPlayer";
 import { formatSpeed } from "./speed";
-import { VehicleProfile, powerToWeight, type VehicleProfileData } from "./VehicleProfile";
+import { VehicleProfile, powerToWeight } from "./VehicleProfile";
+import { DriverLab } from "./DriverLab";
+import { validateDriverTuning, type DriverTrialSummary, type DriverTuning } from "./driverTraining";
+import type { SandboxFixture, SandboxRun as WorkerRun, SandboxVehiclePreset as CarPreset } from "./sandboxSimulation";
+import type { SandboxWorkerRequest, SandboxWorkerResponse } from "./sandbox.worker";
 
-type CarPreset = VehicleProfileData & {
-  defaultGripMu?: number;
-  stockGearSetupId: string;
-  downforceConfig: { coefficientAreaM2: number };
-  powertrainConfig: { finalDriveBySetup: Record<string, number> };
-};
-
-type Fixture = {
-  schemaVersion: number;
-  trackId: string;
-  seed: number;
-  dtS: number;
-  track: Replay["track"];
-  baselinePath: { samples: { s: number }[] };
-  vehiclePresets?: Record<string, CarPreset>;
-};
-type WorkerReply =
-  | { type: "progress"; index: 0 | 1; fraction: number }
-  | { type: "result"; runs: [SandboxRun, SandboxRun?] }
-  | { type: "error"; message: string };
+type Fixture = Omit<SandboxFixture, "track"> & { track: Replay["track"] };
 type SandboxRun = Run & { massKg: number };
 type SimulationResult = { replay: Replay; runs: [SandboxRun, ...SandboxRun[]]; id: number; ballastOnly: boolean };
+type RunMode = "single" | "compare" | "driver";
+type DriverSearch = { settings: DriverTuning; adjustable: (keyof DriverTuning)[]; budget: number };
 
 const caps = [12, 16, 20, 24, 28, 32, ...[140, 160, 180, 200, 220, 240, 260, 280, 300, 320].map((kmh) => kmh / 3.6)];
 const gripOptions = [0.4, 0.55, 0.7, 0.85, 1, 1.2];
@@ -44,8 +31,9 @@ function aeroOptions(car: CarPreset) {
   ] : downforceOptions;
 }
 
-function SetupControls({ run, setup, car, onChange, disabled }: {
+function SetupControls({ run, title = `Run ${run}`, setup, car, onChange, disabled }: {
   run: "A" | "B";
+  title?: string;
   setup: RunSetup;
   car: CarPreset;
   onChange: (value: RunSetup) => void;
@@ -59,7 +47,7 @@ function SetupControls({ run, setup, car, onChange, disabled }: {
   const availableGrip = [...new Set(carGripOptions)].sort((a, b) => a - b);
   return (
     <fieldset className={`setup-controls${run === "B" ? " alternate" : ""}`} disabled={disabled}>
-      <legend>Run {run}</legend>
+      <legend>{title}</legend>
       <label>Speed limit
         <select value={cap ?? "vehicle"} onChange={(event) => onChange({ ...setup, cap: event.target.value === "vehicle" ? null : Number(event.target.value) })}>
           <option value="vehicle">Vehicle performance</option>
@@ -142,11 +130,28 @@ function speedLimitLabel(cap: RunSetup["cap"]): string {
   return cap === null ? "Vehicle performance" : `${formatSpeed(cap)} limit`;
 }
 
-function SetupSummary({ run, setup, car }: { run: "A" | "B"; setup: RunSetup; car: CarPreset }) {
+function describeDriver(driver: DriverTuning): string {
+  return `${Math.round(driver.gripUse * 100)}% grip target · ${driver.brakingPreviewM} m brake preview · ${driver.steeringPreviewS.toFixed(2)} s steering preview`;
+}
+
+function driverStorageKey(carId: string): string {
+  return `optiline.driver.v1.${carId}`;
+}
+
+function readDriver(carId: string): DriverTuning | null {
+  try {
+    const saved = localStorage.getItem(driverStorageKey(carId));
+    return saved === null ? null : validateDriverTuning(JSON.parse(saved));
+  } catch {
+    return null;
+  }
+}
+
+function SetupSummary({ run, title = `Run ${run}`, setup, car }: { run: "A" | "B"; title?: string; setup: RunSetup; car: CarPreset }) {
   const mass = car.dynamicVehicle.massKg + setup.ballast;
   return (
     <div className={`setup-summary${run === "B" ? " alternate" : ""}`}>
-      <h2>Run {run} <span>{setup.ballast === 0 ? "No ballast" : `+${setup.ballast} kg ballast`}</span></h2>
+      <h2>{title} <span>{setup.ballast === 0 ? "No ballast" : `+${setup.ballast} kg ballast`}</span></h2>
       <p><strong>{Math.round(mass).toLocaleString("en-US")}&nbsp;kg</strong> <span>{powerToWeight(car.peakPowerKw, mass)}</span></p>
       <small>{speedLimitLabel(setup.cap)} · {tuningLabel(setup, car)}</small>
     </div>
@@ -159,12 +164,17 @@ export function Sandbox() {
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [advanced, setAdvanced] = useState(false);
   const [carId, setCarId] = useState(defaultCarId);
-  const [runMode, setRunMode] = useState<"single" | "compare">("compare");
+  const [runMode, setRunMode] = useState<RunMode>("compare");
   const [draftA, setDraftA] = useState<RunSetup | null>(null);
   const [draftB, setDraftB] = useState<RunSetup | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState("");
   const [result, setResult] = useState<SimulationResult | null>(null);
+  const [driverDraft, setDriverDraft] = useState<DriverTuning | null>(() => readDriver(defaultCarId));
+  const [driverTask, setDriverTask] = useState<"train" | "test" | null>(null);
+  const [driverProgress, setDriverProgress] = useState<{ completed: number; total: number } | null>(null);
+  const [trials, setTrials] = useState<DriverTrialSummary[]>([]);
+  const [bestDriver, setBestDriver] = useState<DriverTuning | null>(null);
   const sequence = useRef(0);
   const inflight = useRef<Worker | null>(null);
   const car = fixture?.vehiclePresets?.[carId];
@@ -172,11 +182,35 @@ export function Sandbox() {
     downforce: car?.downforceConfig.coefficientAreaM2 ?? 0, gearing: car?.stockGearSetupId ?? "long", ballast: 0 };
   const setupA = draftA ?? baseSetup;
   const setupB = draftB ?? { ...baseSetup, ballast: carId === defaultCarId ? 75 : 20 };
+  const driverDefaults = {
+    gripUse: car?.gripPlannerReserveFraction ?? 0.4,
+    brakingPreviewM: car?.speedPlannerLookaheadM ?? 20,
+    steeringPreviewS: car?.steeringLookaheadTimeS ?? 1.4,
+  };
+  const driverSettings = driverDraft ?? driverDefaults;
+
+  function clearTraining() {
+    setDriverProgress(null);
+    setTrials([]);
+    setBestDriver(null);
+  }
+
+  function updateDriver(settings: DriverTuning | null) {
+    setDriverDraft(settings);
+    try {
+      if (settings === null) localStorage.removeItem(driverStorageKey(carId));
+      else localStorage.setItem(driverStorageKey(carId), JSON.stringify(settings));
+    } catch {
+      // Browser storage can be unavailable while the lab is still usable.
+    }
+  }
 
   function chooseCar(nextCarId: string) {
     setCarId(nextCarId);
     setDraftA(null);
     setDraftB(null);
+    setDriverDraft(readDriver(nextCarId));
+    clearTraining();
     setResult(null);
     setError("");
   }
@@ -184,6 +218,21 @@ export function Sandbox() {
   function endTask() {
     inflight.current?.terminate();
     inflight.current = null;
+  }
+
+  function finishTask() {
+    endTask();
+    setProgress(null);
+    setDriverProgress(null);
+    setDriverTask(null);
+  }
+
+  function chooseMode(mode: RunMode) {
+    if (mode !== runMode && (mode === "driver" || runMode === "driver")) {
+      setResult(null);
+      setError("");
+    }
+    setRunMode(mode);
   }
 
   useEffect(() => endTask, []);
@@ -207,40 +256,65 @@ export function Sandbox() {
     return () => request.abort();
   }, [loadAttempt]);
 
-  function simulate(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  function startRun(training?: DriverSearch) {
     const lengthM = fixture?.baselinePath.samples.at(-1)?.s;
-    if (!fixture || !car || !lengthM) return;
-    endTask();
+    if (!fixture || !car || !lengthM || inflight.current) return;
+    const driverLab = runMode === "driver";
+    const secondSetup = driverLab ? setupA : setupB;
     setProgress(0);
     setError("");
+    setDriverTask(training ? "train" : driverLab ? "test" : null);
+    if (training) {
+      clearTraining();
+      setDriverProgress({ completed: 0, total: training.budget });
+    }
     try {
       const worker = new Worker(new URL("./sandbox.worker.ts", import.meta.url), { type: "module" });
       inflight.current = worker;
       worker.onerror = () => {
         if (inflight.current !== worker) return;
-        endTask();
+        finishTask();
         setError("The simulation worker stopped unexpectedly.");
-        setProgress(null);
       };
-      worker.onmessage = ({ data }: MessageEvent<WorkerReply>) => {
+      worker.onmessage = ({ data }: MessageEvent<SandboxWorkerResponse>) => {
         if (inflight.current !== worker) return;
         if (data.type === "progress") {
           setProgress(Math.min(1, runMode === "single" ? data.fraction : (data.index + data.fraction) / 2));
           return;
         }
-        endTask();
-        setProgress(null);
+        if (data.type === "training-progress") {
+          setDriverProgress({ completed: data.completed, total: data.total });
+          setTrials((previous) => [...previous, data.trial]);
+          return;
+        }
+        finishTask();
         if (data.type === "error") {
           setError(data.message);
           return;
         }
-        const a = { ...data.runs[0], label: `${runMode === "compare" ? "A · " : ""}${speedLimitLabel(setupA.cap)}`, setupLabel: setupLabel(setupA, car), manualSpeedLimit: setupA.cap !== null, tyreModel: { config: car.gripConfig, referenceGrip: setupA.grip } };
-        const b = data.runs[1] && { ...data.runs[1], label: `B · ${speedLimitLabel(setupB.cap)}`, setupLabel: setupLabel(setupB, car), manualSpeedLimit: setupB.cap !== null, tyreModel: { config: car.gripConfig, referenceGrip: setupB.grip } };
+        const isTraining = data.type === "training-result";
+        if (isTraining) {
+          setTrials(data.trials);
+          setBestDriver(data.settings);
+        }
+        const [first, second] = isTraining ? [data.baseline, data.best] : data.runs;
+        const firstLabel = driverLab ? (isTraining ? "Starting driver" : "Preset driver") : `${runMode === "compare" ? "A · " : ""}${speedLimitLabel(setupA.cap)}`;
+        const secondLabel = driverLab ? (isTraining ? "Best tested driver" : "Your driver") : `B · ${speedLimitLabel(secondSetup.cap)}`;
+        const firstDriver = isTraining ? training?.settings : driverLab ? driverDefaults : undefined;
+        const secondDriver = isTraining ? data.settings : driverLab ? driverSettings : undefined;
+        const decorate = (run: WorkerRun, setup: RunSetup, label: string, driver?: DriverTuning): SandboxRun => ({
+          ...run, label,
+          massKg: run.massKg ?? car.dynamicVehicle.massKg + setup.ballast,
+          setupLabel: driver ? `${describeDriver(driver)} · ${setupLabel(setup, car)}` : setupLabel(setup, car),
+          manualSpeedLimit: setup.cap !== null,
+          tyreModel: { config: car.gripConfig, referenceGrip: setup.grip },
+        });
+        const a = decorate(first, setupA, firstLabel, firstDriver);
+        const b = second && decorate(second, secondSetup, secondLabel, secondDriver);
         setResult({
           id: ++sequence.current,
           runs: b ? [a, b] : [a],
-          ballastOnly: Boolean(b) && setupA.ballast !== setupB.ballast && setupA.cap === setupB.cap && setupA.drag === setupB.drag &&
+          ballastOnly: !driverLab && Boolean(b) && setupA.ballast !== setupB.ballast && setupA.cap === setupB.cap && setupA.drag === setupB.drag &&
             setupA.grip === setupB.grip && setupA.downforce === setupB.downforce && setupA.gearing === setupB.gearing,
           replay: {
             schemaVersion: 1, name: "Silverstone", trackId: fixture.trackId,
@@ -250,18 +324,25 @@ export function Sandbox() {
         });
       };
       worker.postMessage({
-        type: "simulate", fixture, caps: [setupA.cap ?? car.dynamicVehicle.maxSpeedMps, setupB.cap ?? car.dynamicVehicle.maxSpeedMps],
-        setupIds: [setupA.drag, setupB.drag], grips: [setupA.grip, setupB.grip],
-        downforceAreas: [setupA.downforce, setupB.downforce],
+        type: training ? "train" : "simulate",
+        fixture, caps: [setupA.cap ?? car.dynamicVehicle.maxSpeedMps, secondSetup.cap ?? car.dynamicVehicle.maxSpeedMps],
+        setupIds: [setupA.drag, secondSetup.drag], grips: [setupA.grip, secondSetup.grip],
+        downforceAreas: [setupA.downforce, secondSetup.downforce],
         fourWheel: true,
-        gearSetupIds: [setupA.gearing, setupB.gearing],
-        carId, ballastKg: [setupA.ballast, setupB.ballast], runCount: runMode === "single" ? 1 : 2,
-      });
+        gearSetupIds: [setupA.gearing, secondSetup.gearing],
+        carId, ballastKg: [setupA.ballast, secondSetup.ballast], runCount: runMode === "single" ? 1 : 2,
+        driverTuning: driverLab ? [driverDefaults, driverSettings] : undefined,
+        training,
+      } satisfies SandboxWorkerRequest);
     } catch (reason) {
-      endTask();
-      setProgress(null);
+      finishTask();
       setError(reason instanceof Error ? reason.message : "Unable to run the simulation.");
     }
+  }
+
+  function simulate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (runMode !== "driver") startRun();
   }
 
   return (
@@ -281,15 +362,16 @@ export function Sandbox() {
         <p>{loadError || "Loading the Silverstone car…"}</p>
         {loadError && <button type="button" onClick={() => { setLoadError(""); setLoadAttempt(loadAttempt + 1); }}>Try again</button>}
       </div>}
-      {car && <form className={`sandbox-controls${runMode === "single" ? " single" : ""}`} onSubmit={simulate}>
+      {car && <form className={`sandbox-controls${runMode !== "compare" ? " single" : ""}`} onSubmit={simulate}>
         <div className="sandbox-options">
         <div className="view-modes" role="group" aria-label="Setup view">
           <button type="button" aria-pressed={!advanced} onClick={() => setAdvanced(false)}>Simple</button>
           <button type="button" aria-pressed={advanced} onClick={() => setAdvanced(true)}>Advanced</button>
         </div>
         <div className="view-modes run-modes" role="group" aria-label="Simulation mode">
-          <button type="button" disabled={progress !== null} aria-pressed={runMode === "single"} onClick={() => setRunMode("single")}>Single lap</button>
-          <button type="button" disabled={progress !== null} aria-pressed={runMode === "compare"} onClick={() => setRunMode("compare")}>Compare runs</button>
+          <button type="button" disabled={progress !== null} aria-pressed={runMode === "single"} onClick={() => chooseMode("single")}>Single lap</button>
+          <button type="button" disabled={progress !== null} aria-pressed={runMode === "compare"} onClick={() => chooseMode("compare")}>Compare runs</button>
+          <button type="button" disabled={progress !== null} aria-pressed={runMode === "driver"} onClick={() => chooseMode("driver")}>Driver lab</button>
         </div>
         </div>
         {advanced ? <>
@@ -299,24 +381,39 @@ export function Sandbox() {
           <p id="downforce-help"><strong>Downforce</strong> Air presses the car into the track. The effect gets stronger at speed and gives the tyres more grip.</p>
           <p id="gearing-help"><strong>Gearing</strong> Short gears give the wheels more torque at the same engine RPM and reach shift points at lower speeds.</p>
         </div>
-        <SetupControls run="A" setup={setupA} car={car} onChange={setDraftA} disabled={progress !== null} />
+        <SetupControls run="A" title={runMode === "driver" ? "Driver lab car setup" : undefined} setup={setupA} car={car} onChange={(setup) => { setDraftA(setup); clearTraining(); }} disabled={progress !== null} />
         {runMode === "compare" && <SetupControls run="B" setup={setupB} car={car} onChange={setDraftB} disabled={progress !== null} />}
         </> : <>
-          <SetupSummary run="A" setup={setupA} car={car} />
+          <SetupSummary run="A" title={runMode === "driver" ? "Driver lab car setup" : undefined} setup={setupA} car={car} />
           {runMode === "compare" && <SetupSummary run="B" setup={setupB} car={car} />}
         </>}
-        <div className="sandbox-actions">
+        {runMode !== "driver" && <div className="sandbox-actions">
           <button className="run-button" type="submit" disabled={progress !== null}>{runMode === "single" ? "Run lap" : "Run comparison"}</button>
-          {progress !== null && <button type="button" className="cancel-run" onClick={() => { endTask(); setProgress(null); }}>Cancel</button>}
-        </div>
+          {progress !== null && <button type="button" className="cancel-run" onClick={finishTask}>Cancel</button>}
+        </div>}
       </form>}
-      {progress !== null && <div className="simulation-progress" role="status">
+      {car && runMode === "driver" && <DriverLab key={carId}
+        settings={driverSettings}
+        defaults={driverDefaults}
+        onChange={updateDriver}
+        onTrain={startRun}
+        onTest={() => startRun()}
+        onReset={() => updateDriver(null)}
+        onCancel={finishTask}
+        training={driverTask === "train"}
+        testing={driverTask === "test"}
+        progress={driverProgress}
+        trials={trials}
+        best={bestDriver}
+      />}
+      {progress !== null && driverTask !== "train" && <div className="simulation-progress" role="status">
         <span>{runMode === "single" ? "Simulating one lap in this browser" : "Simulating both laps in this browser"}</span>
         <progress aria-label="Simulation progress" max="1" value={progress} />
       </div>}
       {error && <p className="simulation-error" role="alert">{error}</p>}
       {result && car ? <>
         {result.ballastOnly && <p className="comparison-note">Same car and setup. Only ballast differs.</p>}
+        {runMode === "driver" && <p className="comparison-note">Both drivers use the same car setup.</p>}
         <div className={`comparison-results${result.runs.length === 1 ? " single" : ""}`} aria-label={result.runs.length === 1 ? "Lap results" : "Lap comparison results"}>
           {result.runs.map((run, index) => {
             const { peakSpeedMps, peakDownforceN, brakeTime, capThrottle, gripLimitTime, peakGripUnderBraking, result: lapResult, timeToTarget, shifts } = metrics(run);

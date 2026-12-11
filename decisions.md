@@ -197,3 +197,10 @@ The named-circuit benchmark decisions below describe the original hand-drawn fix
 - **Start the RB19 replay at 234 km/h and use a shorter steering preview.** This represents a flying-lap entry and lets the centreline controller complete the mapped lap with more usable tyre capacity in both engines.
 - **Benchmark model output against separate FIA references.** Verstappen set a 1:26.720 pole. His qualifying-session speed trap maximum was 326.1 km/h and informed the effective drag estimate. The lap time is a separate check of the simulated driver and circuit. [FIA qualifying classification](https://www.fia.com/events/fia-formula-one-world-championship/season-2023/british-grand-prix/qualifying-classification) · [FIA qualifying speed trap](https://www.fia.com/sites/default/files/2023_11_gbr_f1_q0_timing_qualifyingsessionmaximumspeeds_v01.pdf#page=1)
 - **Keep the controller’s output visible as a benchmark.** The default lap took 2:16.683 and peaked at 315.0 km/h. Adding 20 kg took the lap to 2:17.834, and reducing downforce by 15% took it to 2:22.388. The gap to pole shows the remaining limits of the current driver and track model.
+
+## Browser Driver Lab
+
+- **Expose the driver's grip target and brake and steering previews.** These settings change how the driver uses the car. Each test pits the user's settings against the preset driver on the same car setup.
+- **Train with a bounded local search in a browser worker.** Users choose which settings can change and how many attempts to run. The search uses simulated laps, prioritizes completions, and ranks complete laps by time.
+- **Show every trial and replay the starting and best drivers.** Users can reload any attempt, inspect where it went off track, or compare the line and telemetry of the two replays. Driver settings are stored locally per car.
+- **Check the training loop on the RB19 at Silverstone.** An eight-attempt search with steering preview locked completed six laps and improved the default run from 2:16.683 to 2:08.301. The saved settings reproduced that lap in a separate browser test.

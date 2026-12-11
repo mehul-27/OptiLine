@@ -64,6 +64,8 @@ The model checks straight-line top speed against the comparable UK 2.0-litre roa
 
 Choose **2023 Red Bull Racing RB19** from the **Car** menu and run a lap to inspect the simulated line. **Full track** shows the complete path and the turn views show entry, apex, and exit telemetry. The reference car uses published mass and powertrain architecture alongside estimated gearing, slick grip, and fixed aero. Its profile shows Verstappen’s qualifying lap and speed-trap results for comparison with the simulated driver. [Honda RB19 technical profile](https://global.honda/en/F1/machine/2023_RedBullRB19/) · [FIA Silverstone qualifying](https://www.fia.com/events/fia-formula-one-world-championship/season-2023/british-grand-prix/qualifying-classification)
 
+Open **Driver lab** in the sandbox to set how much tyre grip the driver plans to use, how far ahead it checks speed, and how far ahead it aims when steering. **Test driver** replays your settings alongside the car’s preset driver. **Train driver** runs a local search from your settings and changes only the controls you select. The trial history shows off-track attempts as well as lap times. Use the best settings or load any attempt to keep tuning. Your settings are saved in this browser for each car. Use **Advanced** to change the shared car setup before a test or a training session.
+
 Python supplies the circuit geometry and reference laps. The frontend tests check poses, progress, lap times, pedal commands, grip use, and terminal events against the Python reference data. To regenerate the inputs and reference results, run `uv` from `backend`.
 
 ```bash

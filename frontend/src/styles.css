@@ -269,6 +269,7 @@ meter::-moz-meter-bar { background: var(--signal); }
 .view-modes button { min-height: 38px; padding: 6px 16px; color: var(--ink); background: var(--paper); border: 1px solid var(--ink); font: 700 12px var(--mono); }
 .view-modes button + button { border-left: 0; }
 .view-modes button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+.run-modes button { padding-inline: clamp(7px, 2.5vw, 16px); }
 .setup-summary { min-width: 0; padding: 10px 12px; border: 1px solid var(--rule); border-left: 4px solid var(--red-dark); }
 .setup-summary.alternate { border-left-color: #326989; }
 .setup-summary h2 { font: 700 14px var(--mono); letter-spacing: 0; }

@@ -1,8 +1,16 @@
 export type Point = readonly [number, number];
-export type ReplayFrame = [number, number, number, number, number, number, number, number, ...(number | undefined)[]];
+export type ReplayFrame = [
+  time: number, x: number, y: number, heading: number, speed: number,
+  throttle: number, brake: number, progress: number, tyreUtilization?: number,
+  frontLoadN?: number, rearLoadN?: number, downforceN?: number,
+  frontLeftLoadN?: number, frontRightLoadN?: number, rearLeftLoadN?: number, rearRightLoadN?: number,
+  frontLeftGrip?: number, frontRightGrip?: number, rearLeftGrip?: number, rearRightGrip?: number,
+  gear?: number, engineRpm?: number,
+];
 
 import { axleNormalLoads, axleUtilization, blendState, dynamicGripStep, lowSpeedBlend, staticGripLateralAccel, wheelGripCapacityN, wheelNormalLoads, wheelUtilization, wheelbaseM, type DownforceConfig, type DoubleTrackConfig, type DynamicState, type GripConfig, type WheelValues } from "./sandboxDynamics.ts";
 import { advancePowertrain, validatePowertrainConfig, type GearSetupId, type PowertrainConfig, type PowertrainState } from "./sandboxPowertrain.ts";
+import type { DriverTuning } from "./driverTraining.ts";
 
 export interface SandboxFixture {
   schemaVersion: 1;
@@ -389,6 +397,7 @@ async function simulateRun(
   ballastKg: number | undefined,
   index: 0 | 1,
   onProgress: (progress: SimulationProgress) => void,
+  driverTuning?: DriverTuning,
 ): Promise<SandboxRun> {
   const carPreset = carId === undefined ? undefined : fixture.vehiclePresets?.[carId];
   const maximumSpeedCap = carPreset?.dynamicVehicle.maxSpeedMps ?? 32;
@@ -435,7 +444,7 @@ async function simulateRun(
   const doubleTrack = fourWheel && baseDoubleTrack
     ? { ...baseDoubleTrack, driveForceRearFraction: powertrain?.driveForceRearFraction ?? carPreset?.driveForceRearFraction ?? baseDoubleTrack.driveForceRearFraction }
     : undefined;
-  const pathSpeed = buildSpeedProfile(fixture, speedCap, gripMu, roadLoad, downforce, dynamicVehicle ?? selectedDynamicVehicle, gripConfig ?? selectedGripConfig, carPreset?.gripPlannerReserveFraction);
+  const pathSpeed = buildSpeedProfile(fixture, speedCap, gripMu, roadLoad, downforce, dynamicVehicle ?? selectedDynamicVehicle, gripConfig ?? selectedGripConfig, driverTuning?.gripUse ?? carPreset?.gripPlannerReserveFraction);
   const vehicle = fixture.vehicle;
   if (gripMu !== undefined && (!dynamicVehicle || !gripConfig || !(gripMu > 0))) {
     throw new Error("Grip simulation requires dynamicVehicle and gripConfig fixture data, plus a positive μ");
@@ -488,7 +497,7 @@ async function simulateRun(
     const arcLength = positiveModulo(gripMu === undefined ? progress : projection.s, pathSamples[pathSamples.length - 1].s);
     let targetSpeed = interpolate(arcLength, pathS, pathSpeed);
     if (gripMu !== undefined) {
-      const speedLookaheadM = carPreset?.speedPlannerLookaheadM ?? 20;
+      const speedLookaheadM = driverTuning?.brakingPreviewM ?? carPreset?.speedPlannerLookaheadM ?? 20;
       targetSpeed = Math.min(targetSpeed, interpolate(positiveModulo(arcLength + speedLookaheadM, pathSamples[pathSamples.length - 1].s), pathS, pathSpeed));
     }
     const [offset, headingError, upcomingCurvature] = gripMu === undefined
@@ -506,7 +515,7 @@ async function simulateRun(
     if (gripEnabled) {
       // Mirror the tuned dynamic-only pure-pursuit controller; target selection
       // uses projected track arc, while replay pedal channels remain hardware-normalized.
-      const lookahead = Math.max(6, (carPreset?.steeringLookaheadTimeS ?? 1.4) * dynamicState.vx);
+      const lookahead = Math.max(6, (driverTuning?.steeringPreviewS ?? carPreset?.steeringLookaheadTimeS ?? 1.4) * dynamicState.vx);
       const target = pointAtArcLength(projection.s + lookahead, points, cumulative, trackLength);
       const dx = target[0] - dynamicState.x;
       const dy = target[1] - dynamicState.y;
@@ -769,6 +778,7 @@ export async function simulateBaselineCaps(
   carId?: string,
   ballastKg?: [number, number],
   runCount: 1 | 2 = 2,
+  driverTuning?: [DriverTuning?, DriverTuning?],
 ): Promise<[SandboxRun, SandboxRun?]> {
   if (fixture.schemaVersion !== 1) throw new Error("Unsupported sandbox fixture schema");
   if (fixture.centerline.points.length !== fixture.centerline.curvature.length) throw new Error("Centerline curvature length mismatch");
@@ -899,8 +909,8 @@ export async function simulateBaselineCaps(
       throw new Error("Four-wheel runs require valid doubleTrackConfig schemaVersion 1");
     }
   }
-  const first = await simulateRun(fixture, caps[0], setupIds[0], effectiveGrips?.[0], effectiveDownforceAreas?.[0], fourWheel, selectedGearSetupIds?.[0], carId, ballastKg?.[0], 0, onProgress);
+  const first = await simulateRun(fixture, caps[0], setupIds[0], effectiveGrips?.[0], effectiveDownforceAreas?.[0], fourWheel, selectedGearSetupIds?.[0], carId, ballastKg?.[0], 0, onProgress, driverTuning?.[0]);
   if (runCount === 1) return [first];
-  const second = await simulateRun(fixture, caps[1], setupIds[1], effectiveGrips?.[1], effectiveDownforceAreas?.[1], fourWheel, selectedGearSetupIds?.[1], carId, ballastKg?.[1], 1, onProgress);
+  const second = await simulateRun(fixture, caps[1], setupIds[1], effectiveGrips?.[1], effectiveDownforceAreas?.[1], fourWheel, selectedGearSetupIds?.[1], carId, ballastKg?.[1], 1, onProgress, driverTuning?.[1]);
   return [first, second];
 }

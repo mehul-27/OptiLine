@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { limitCombinedTireForce, wheelGripCapacityN } from "../src/sandboxDynamics.ts";
 import { simulateBaselineCaps } from "../src/sandboxSimulation.ts";
+import { trainDriver } from "../src/driverTraining.ts";
 
 const fixture = JSON.parse(
   readFileSync(new URL("../public/sandbox/silverstone.json", import.meta.url)),
@@ -522,6 +523,45 @@ test("RB19 estimated four-wheel run matches Python snapshots with its race gearb
     assert.equal(frame[20], sample.powertrain.gear, `${label} gear`);
     close(frame[21], sample.powertrain.engineRpm, 0.1, `${label} engine RPM`);
   }
+});
+
+test("Driver Lab keeps locked settings and ranks complete laps ahead of off-track attempts", async () => {
+  const carId = "red-bull-rb19-2023";
+  const preset = fixture.vehiclePresets[carId];
+  const settings = {
+    gripUse: preset.gripPlannerReserveFraction,
+    brakingPreviewM: preset.speedPlannerLookaheadM,
+    steeringPreviewS: preset.steeringLookaheadTimeS,
+  };
+  const setup = {
+    speedCapMps: preset.dynamicVehicle.maxSpeedMps,
+    setupId: "standard",
+    grip: preset.defaultGripMu,
+    downforceAreaM2: preset.downforceConfig.coefficientAreaM2,
+    gearSetupId: preset.stockGearSetupId,
+    ballastKg: 0,
+  };
+  const progress = [];
+  const { baseline, best, trials } = await trainDriver(
+    fixture, carId, setup, settings, ["gripUse", "brakingPreviewM"], 8,
+    ({ completed }) => progress.push(completed),
+  );
+
+  assert.equal(trials.length, 8);
+  assert.deepEqual(progress, [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.ok(trials.every((trial) => trial.settings.steeringPreviewS === settings.steeringPreviewS));
+  assert.ok(trials.some((trial) => trial.outcome === "off_track"));
+  assert.equal(best.lapTimeS, Math.min(...trials.filter((trial) => trial.completedLap).map((trial) => trial.lapTimeS)));
+  assert.equal(best.run.outcome, "lap_complete");
+  assert.equal(best.run.massKg, baseline.run.massKg);
+  assert.ok(best.lapTimeS < baseline.lapTimeS);
+  close(baseline.lapTimeS, fixture.golden.rb19Performance.lapTimeS, 1e-6, "reference driver");
+
+  const [, retest] = await simulateBaselineCaps(
+    fixture, [setup.speedCapMps, setup.speedCapMps], () => {}, undefined, undefined, undefined,
+    true, undefined, carId, undefined, 2, [settings, best.settings],
+  );
+  assert.equal(retest.lapTime, best.run.lapTime);
 });
 
 test("the original 32 m/s Miata comparison remains reproducible", async () => {
