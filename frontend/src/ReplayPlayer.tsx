@@ -10,6 +10,7 @@ export type Frame = [
   frontLoadN?: number, rearLoadN?: number, downforceN?: number,
   frontLeftLoadN?: number, frontRightLoadN?: number, rearLeftLoadN?: number, rearRightLoadN?: number,
   frontLeftGrip?: number, frontRightGrip?: number, rearLeftGrip?: number, rearRightGrip?: number,
+  gear?: number, engineRpm?: number,
 ];
 export type Run = {
   label: string;
@@ -53,6 +54,7 @@ function getFrame(frames: Frame[], dt: number, time: number): Frame {
     lerp(before[4], after[4]), after[5], after[6], lerp(before[7], after[7]),
     after[8], after[9], after[10], after[11], after[12], after[13], after[14], after[15],
     after[16], after[17], after[18], after[19],
+    after[20], after[21],
   ];
 }
 
@@ -136,14 +138,25 @@ function SpeedTrace({ run, time, duration }: { run: Run; time: number; duration:
   const trace = useMemo(() => run.frames.map(([t, , , , speed]) => (
     `${(6 + 336 * t / duration).toFixed(2)},${(64 - 52 * speed / run.speedCapMps).toFixed(2)}`
   )).join(" "), [run, duration]);
+  const shifts = useMemo(() => run.frames.flatMap((frame, index) => {
+    const previous = run.frames[index - 1];
+    if (!previous || frame[20] === undefined || frame[20] === previous[20]) return [];
+    return [{ time: previous[0], speed: previous[4], gear: frame[20] }];
+  }), [run]);
   const cursor = 6 + 336 * time / duration;
   return (
     <div className="speed-trace">
-      <div className="telemetry-title">Speed trace <span>Cap {formatSpeed(run.speedCapMps)}</span></div>
-      <svg viewBox="0 0 348 70" role="img" aria-label="Vehicle speed across the lap with speed cap and replay cursor">
+      <div className="telemetry-title">{shifts.length ? "Speed & shifts" : "Speed trace"} <span>Cap {formatSpeed(run.speedCapMps)}</span></div>
+      <svg viewBox="0 0 348 70" role="img" aria-label={shifts.length ? "Vehicle speed with gear changes and replay cursor" : "Vehicle speed across the lap with speed cap and replay cursor"}>
         <line x1="6" x2="342" y1="12" y2="12" className="speed-cap-line" />
         <line x1="6" x2="342" y1="64" y2="64" className="trace-grid" />
         <polyline points={trace} className="trace-speed" vectorEffect="non-scaling-stroke" />
+        {shifts.map((shift) => {
+          const x = 6 + 336 * shift.time / duration;
+          return <line key={shift.time} x1={x} x2={x} y1="55" y2="64" className="shift-tick">
+            <title>{`Gear ${shift.gear} at ${clock(shift.time)} · ${formatSpeed(shift.speed)}`}</title>
+          </line>;
+        })}
         <line x1={cursor} x2={cursor} y1="6" y2="67" className="trace-cursor" />
       </svg>
     </div>
@@ -279,6 +292,10 @@ export function ReplayPlayer({ replay, run, comparison }: { replay: Replay; run:
             <div className="stats">
               <div><span>Speed</span><strong>{Math.round(frame[4] * 3.6)} <small>km/h</small></strong></div>
               <div><span>Distance</span><strong>{distance.toFixed(2)} <small>km</small></strong></div>
+              {frame[20] !== undefined && frame[21] !== undefined && <>
+                <div><span>Gear</span><strong>{frame[20]}</strong></div>
+                <div><span>Engine speed</span><strong>{Math.round(frame[21]).toLocaleString("en-US")} <small>RPM</small></strong></div>
+              </>}
             </div>
             <div className="pedals">
               <SignalMeter label="Accelerator" value={frame[5]} kind="throttle" />

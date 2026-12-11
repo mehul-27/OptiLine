@@ -150,3 +150,9 @@ The named-circuit benchmark decisions below describe the original hand-drawn fix
 - **Show B’s time against A at their latest shared distance.** Comparing arrival times at the same track position makes the map delta meaningful during playback and scrubbing. At the finish, use the timed lap gap.
 - **Keep the Silverstone Off/High comparison aligned with the previous model.** Both runs use tyre grip 0.70, standard drag, and the same 115.2 km/h cap and start. The illustrative front and rear track widths are 1.60 m and 1.55 m, with 55% of lateral transfer moment assigned to the front.
 - **Check wheel-by-wheel telemetry and lap timing against Python.** Off finished in 283.323 s and High in 275.142 s. The timing and each wheel’s load and grip are sampled in the parity tests.
+
+## Engine and gearing
+
+- **Convert engine torque into drive force through the selected gear and final drive.** An illustrative torque curve and automatic shifts make acceleration depend on engine RPM. Both gear setups share the same engine, tyre settings, and aero defaults. [James, Anderson & Da Lio, *IEEE Access*, 2020](https://doi.org/10.1109/ACCESS.2020.2988592)
+- **Show gear, RPM, and shift points in the replay.** Compare when each run first reaches 80 km/h, its gear changes, and lap time on the same track and start.
+- **Vary only the final drive in the default Silverstone test.** Short (4.8) ran 275.490 s and Long (3.7) ran 275.610 s with standard drag, grip 0.70, High downforce, and the 115.2 km/h cap. From the shared rolling start, they reached 80 km/h in 6.15 s and 6.27 s.

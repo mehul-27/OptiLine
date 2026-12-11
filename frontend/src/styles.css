@@ -140,6 +140,7 @@ meter::-moz-meter-bar { background: var(--signal); }
 .pedal-note { margin-top: 8px; color: var(--muted); font: 500 10px var(--mono); }
 .speed-trace svg { display: block; width: 100%; height: 65px; margin-top: 5px; }
 .trace-speed { fill: none; stroke: #285673; stroke-width: 1.5; }
+.shift-tick { stroke: #916511; stroke-width: 1.5; }
 .speed-cap-line { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 3; }
 .speed-trace + .telemetry-title { margin-top: 9px; padding-top: 9px; }
 .axle-loads dl, .wheel-loads dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 9px 0; }
@@ -199,16 +200,18 @@ meter::-moz-meter-bar { background: var(--signal); }
 }
 .sandbox-controls { margin-block: 16px; }
 .setup-hints, .sandbox-actions { grid-column: 1 / -1; }
-.setup-hints { grid-template-columns: repeat(3, minmax(0, 1fr)); background: var(--paper-dark); padding: 11px 14px; border-block: 1px solid var(--rule); }
+.setup-hints { grid-template-columns: repeat(4, minmax(0, 1fr)); background: var(--paper-dark); padding: 11px 14px; border-block: 1px solid var(--rule); }
 .setup-hints p { color: var(--muted); font-size: 13px; line-height: 1.45; }
 .setup-hints strong { color: var(--ink); margin-right: 4px; }
 .setup-controls {
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) repeat(2, minmax(0, 1fr)); gap: 10px;
+  display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px;
   min-width: 0; margin: 0; padding: 8px 12px 12px; border: 1px solid var(--rule);
   border-left: 4px solid var(--red-dark);
 }
 .setup-controls.alternate { border-left-color: #326989; }
 .setup-controls legend { padding-inline: 5px; font: 700 13px var(--mono); }
+.setup-controls label { grid-column: span 2; }
+.setup-controls label:nth-last-child(-n+2) { grid-column: span 3; }
 .setup-controls select { width: 100%; padding-right: 16px; }
 .run-button, .cancel-run {
   min-height: 38px; border: 1px solid var(--ink); background: var(--paper);
@@ -238,10 +241,11 @@ meter::-moz-meter-bar { background: var(--signal); }
 .result-card dl > div { display: flex; flex-direction: column; justify-content: space-between; gap: 4px; padding-top: 7px; border-top: 1px solid var(--rule); }
 .result-card dt { font: 500 10px/1.3 var(--mono); text-transform: uppercase; color: var(--muted); }
 .result-card dd { font: 700 clamp(14px, 1.7vw, 19px)/1.2 var(--mono); margin: 0; white-space: nowrap; }
-.result-card dl > .aero-result { grid-column: 1 / -1; flex-direction: row; align-items: baseline; }
-
 @media (max-width: 1050px) {
+  .setup-hints { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .setup-controls { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); }
+  .setup-controls label, .setup-controls label:nth-last-child(-n+2) { grid-column: auto; }
+  .setup-controls label:last-child { grid-column: 1 / -1; }
 }
 
 @media (max-width: 800px) {
@@ -284,4 +288,5 @@ meter::-moz-meter-bar { background: var(--signal); }
 
 @media (max-width: 380px) {
   .result-card dd { font-size: 13px; }
+  .stats strong { font-size: 23px; }
 }

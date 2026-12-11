@@ -65,6 +65,12 @@ from optiline.core.vehicle.dynamic_config import (
     DynamicVehicleConfig,
 )
 from optiline.core.vehicle.dynamic_state import DynamicVehicleState
+from optiline.core.vehicle.powertrain import (
+    PowertrainConfig,
+    PowertrainSample,
+    PowertrainState,
+    advance_powertrain,
+)
 from optiline.core.vehicle.road_load import RoadLoadConfig
 from optiline.core.vehicle.state import VehicleControl, VehicleState
 from optiline.core.vehicle.tyre_grip import TyreGripConfig
@@ -1092,3 +1098,42 @@ def run_dynamic_steps(
         )
         states.append(state)
     return tuple(states)
+
+
+def step_dynamic_bicycle_powertrain(
+    state: DynamicVehicleState,
+    control: VehicleControl,
+    config: DynamicVehicleConfig,
+    simulation_config: DynamicSimulationConfig,
+    powertrain_state: PowertrainState,
+    powertrain_config: PowertrainConfig,
+    *,
+    tyre_grip: TyreGripConfig | None = None,
+    downforce: DownforceConfig | None = None,
+    double_track: DoubleTrackConfig | None = None,
+    road_load: RoadLoadConfig | None = None,
+) -> tuple[DynamicVehicleState, PowertrainState, PowertrainSample]:
+    """Advance one vehicle step through torque-limited positive powertrain force."""
+    _validate_step(state, control, config)
+    next_powertrain_state, telemetry = advance_powertrain(
+        state,
+        control,
+        config,
+        powertrain_state,
+        powertrain_config,
+    )
+    applied_control = VehicleControl(
+        steering_angle_rad=control.steering_angle_rad,
+        longitudinal_acceleration_mps2=telemetry.delivered_acceleration_mps2,
+    )
+    next_state = step_dynamic_bicycle(
+        state,
+        applied_control,
+        config,
+        simulation_config,
+        tyre_grip=tyre_grip,
+        downforce=downforce,
+        double_track=double_track,
+        road_load=road_load,
+    )
+    return next_state, next_powertrain_state, telemetry

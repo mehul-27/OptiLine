@@ -11,6 +11,20 @@ function close(actual, expected, tolerance, label) {
   assert.ok(Math.abs(actual - expected) <= tolerance, `${label}: ${actual} vs ${expected}`);
 }
 
+function torqueAtRpm(curve, rpm) {
+  if (rpm <= curve[0].rpm) return curve[0].torqueNm;
+  if (rpm >= curve.at(-1).rpm) return curve.at(-1).torqueNm;
+  for (let index = 0; index < curve.length - 1; index += 1) {
+    const left = curve[index];
+    const right = curve[index + 1];
+    if (left.rpm <= rpm && rpm <= right.rpm) {
+      const fraction = (rpm - left.rpm) / (right.rpm - left.rpm);
+      return left.torqueNm + fraction * (right.torqueNm - left.torqueNm);
+    }
+  }
+  throw new Error("Torque interpolation failed in parity test");
+}
+
 function assertReference(run, reference) {
   const cap = run.speedCapMps;
   assert.equal(run.outcome, reference.termination, `${cap} m/s outcome`);
@@ -232,6 +246,124 @@ test("Silverstone four-wheel runs match Python corner-load telemetry", async () 
     assert.ok(terminal, `${key} has a terminal sample`);
     assert.equal(terminal.termination, "lap_complete");
     assert.equal(terminal.crossing, "forward");
+  }
+});
+
+test("Silverstone automatic gearboxes match Python RPM and pedal traces", async () => {
+  const references = fixture.golden.powertrainBySetup;
+  assert.ok(references, "Python exported powertrain setup references");
+  const setups = ["short", "long"];
+  const [short, long] = await simulateBaselineCaps(
+    fixture,
+    [fixture.dynamicVehicle.maxSpeedMps, fixture.dynamicVehicle.maxSpeedMps],
+    () => {},
+    ["standard", "standard"],
+    [0.7, 0.7],
+    [2.8, 2.8],
+    true,
+    setups,
+  );
+
+  for (const [run, setup] of [[short, setups[0]], [long, setups[1]]]) {
+    const reference = references[setup];
+    assert.ok(reference, `${setup} Python gearbox reference`);
+    assert.equal(reference.termination, "lap_complete");
+    assert.equal(run.gearSetupId, setup);
+    assert.equal(run.gripMu, 0.7);
+    assert.equal(run.downforceAreaM2, 2.8);
+    assert.equal(run.fourWheel, true);
+    assert.equal(run.outcome, reference.termination, `${setup} outcome`);
+    close(run.lapTime, reference.lapTimeS, 0.001, `${setup} lap time`);
+    assert.equal(run.frames.length - 1, reference.steps, `${setup} step count`);
+
+    for (const sample of reference.snapshots) {
+      const frame = run.frames[sample.step];
+      assert.ok(frame, `${setup}, step ${sample.step} frame exists`);
+      const label = `${setup}, step ${sample.step}`;
+      const powertrain = sample.powertrain;
+      assert.ok(powertrain, `${label} has Python powertrain telemetry`);
+      close(frame[0], sample.elapsedS, 1e-9, `${label} clock`);
+      close(frame[1], sample.state.x, 0.01, `${label} x`);
+      close(frame[2], sample.state.y, 0.01, `${label} y`);
+      close(frame[3], sample.state.heading, 0.0001, `${label} heading`);
+      close(frame[4], sample.state.speed, 0.005, `${label} speed`);
+      close(frame[7], sample.progressM, 0.01, `${label} progress`);
+      assert.equal(frame[20], powertrain.gear, `${label} engaged gear`);
+      close(frame[21], powertrain.engineRpm, 0.1, `${label} engine RPM`);
+      close(frame[5], powertrain.throttle, 0.002, `${label} delivered throttle`);
+      close(
+        frame[6],
+        Math.max(-powertrain.deliveredAccelerationMps2 / fixture.dynamicVehicle.maxBrakingMps2, 0),
+        0.002,
+        `${label} brake command`,
+      );
+      const engineConfig = fixture.powertrainConfig;
+      const torqueNm = torqueAtRpm(engineConfig.torqueCurve, powertrain.engineRpm);
+      close(powertrain.engineTorqueNm, torqueNm, 1e-9, `${label} interpolated torque`);
+      const availableAcceleration = Math.min(
+        fixture.dynamicVehicle.maxAccelerationMps2,
+        torqueNm
+          * engineConfig.gearRatios[powertrain.gear - 1]
+          * engineConfig.finalDriveBySetup[setup]
+          * engineConfig.drivelineEfficiency
+          / (engineConfig.wheelRadiusM * fixture.dynamicVehicle.massKg),
+      );
+      close(
+        powertrain.availableAccelerationMps2,
+        availableAcceleration,
+        1e-9,
+        `${label} available acceleration`,
+      );
+      const deliveredAcceleration = sample.action[1] > 0
+        ? Math.min(sample.action[1], availableAcceleration)
+        : sample.action[1];
+      close(
+        powertrain.deliveredAccelerationMps2,
+        deliveredAcceleration,
+        1e-9,
+        `${label} delivered acceleration`,
+      );
+      close(
+        powertrain.throttle,
+        deliveredAcceleration > 0 ? deliveredAcceleration / availableAcceleration : 0,
+        1e-9,
+        `${label} calculated throttle`,
+      );
+      close(
+        powertrain.deliveredAccelerationMps2,
+        sample.powertrain.deliveredAccelerationMps2,
+        1e-12,
+        `${label} delivered acceleration reference`,
+      );
+    }
+
+    const terminal = reference.snapshots.find((sample) => sample.termination !== null);
+    assert.ok(terminal, `${setup} has terminal sample`);
+    assert.equal(terminal.termination, "lap_complete");
+    assert.equal(terminal.crossing, "forward");
+    const gearChanges = run.frames.slice(1).filter((frame, index) => (
+      frame[20] !== run.frames[index][20]
+    ));
+    assert.equal(gearChanges.length, reference.gearShiftCount, `${setup} shift count`);
+    assert.ok(gearChanges.length > 0, `${setup} exercises automatic shifting`);
+    for (const event of reference.gearShifts) {
+      const frame = run.frames[event.step];
+      assert.ok(frame, `${setup} shift event at step ${event.step} has a replay frame`);
+      assert.equal(frame[20], event.gear, `${setup} gear at shift step ${event.step}`);
+      close(frame[21], event.engineRpm, 0.1, `${setup} RPM at shift step ${event.step}`);
+    }
+    let interpolated80KphTime = null;
+    for (let index = 1; index < run.frames.length; index += 1) {
+      const beforeSpeed = run.frames[index - 1][4];
+      const afterSpeed = run.frames[index][4];
+      if (beforeSpeed < 80 / 3.6 && afterSpeed >= 80 / 3.6) {
+        const fraction = (80 / 3.6 - beforeSpeed) / (afterSpeed - beforeSpeed);
+        interpolated80KphTime = (index - 1 + fraction) * fixture.dtS;
+        break;
+      }
+    }
+    assert.notEqual(interpolated80KphTime, null, `${setup} reaches 80 km/h`);
+    close(reference.timeTo80KphS, interpolated80KphTime, 0.002, `${setup} first 80 km/h time`);
   }
 });
 

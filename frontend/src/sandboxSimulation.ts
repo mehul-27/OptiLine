@@ -1,7 +1,8 @@
 export type Point = readonly [number, number];
-export type ReplayFrame = [number, number, number, number, number, number, number, number, number?, number?, number?, number?, number?, number?, number?, number?, number?, number?, number?, number?];
+export type ReplayFrame = [number, number, number, number, number, number, number, number, ...(number | undefined)[]];
 
 import { axleNormalLoads, axleUtilization, blendState, dynamicGripStep, lowSpeedBlend, staticGripLateralAccel, wheelNormalLoads, wheelUtilization, wheelbaseM, type DownforceConfig, type DoubleTrackConfig, type DynamicState, type GripConfig, type WheelValues } from "./sandboxDynamics.ts";
+import { advancePowertrain, validatePowertrainConfig, type GearSetupId, type PowertrainConfig, type PowertrainState } from "./sandboxPowertrain.ts";
 
 export interface SandboxFixture {
   schemaVersion: 1;
@@ -29,6 +30,7 @@ export interface SandboxFixture {
   gripPlannerReserveFraction?: number;
   downforceConfig?: DownforceConfig;
   doubleTrackConfig?: DoubleTrackConfig;
+  powertrainConfig?: PowertrainConfig;
   setups?: Record<string, RoadLoadConfig>;
   initialState: { x: number; y: number; heading: number; speed: number };
   golden?: unknown;
@@ -53,6 +55,7 @@ export interface SandboxRun {
   gripMu?: number;
   downforceAreaM2?: number;
   fourWheel?: boolean;
+  gearSetupId?: GearSetupId;
   frames: ReplayFrame[];
 }
 
@@ -70,12 +73,16 @@ const OBSERVATION_CURVATURE_SCALE_M = 10;
 const PROGRESS_INTERVAL_STEPS = 250;
 const GEOMETRY_EPSILON = 1e-10;
 
-function replayFrame(t: number, x: number, y: number, heading: number, speed: number, throttle: number, brake: number, progress: number, utilization?: number, loads?: { frontLoadN: number; rearLoadN: number; totalDownforceN: number }, wheels?: WheelValues, wheelUtil?: WheelValues): ReplayFrame {
+function replayFrame(t: number, x: number, y: number, heading: number, speed: number, throttle: number, brake: number, progress: number, utilization?: number, loads?: { frontLoadN: number; rearLoadN: number; totalDownforceN: number }, wheels?: WheelValues, wheelUtil?: WheelValues, gear?: number, engineRpm?: number): ReplayFrame {
   const base: ReplayFrame = [t, x, y, heading, speed, throttle, brake, progress];
   if (utilization !== undefined) base.push(utilization);
   if (loads) base.push(loads.frontLoadN, loads.rearLoadN, loads.totalDownforceN);
   if (wheels) base.push(...wheels);
   if (wheelUtil) base.push(...wheelUtil);
+  if (gear !== undefined && engineRpm !== undefined) {
+    base[20] = gear;
+    base[21] = engineRpm;
+  }
   return base;
 }
 
@@ -317,6 +324,7 @@ async function simulateRun(
   gripMu: number | undefined,
   downforceAreaM2: number | undefined,
   fourWheel: boolean,
+  gearSetupId: GearSetupId | undefined,
   index: 0 | 1,
   onProgress: (progress: SimulationProgress) => void,
 ): Promise<SandboxRun> {
@@ -371,6 +379,8 @@ async function simulateRun(
   let steps = 0;
   let outcome: SandboxRun["outcome"] = "time_limit";
   let lapTime: number | null = null;
+  let powertrainState: PowertrainState = { gear: 1 };
+  const powertrain = gearSetupId === undefined ? undefined : fixture.powertrainConfig;
   const initialLoads = (downforce || doubleTrack) && dynamicVehicle && gripConfig && gripMu !== undefined
     ? axleNormalLoads(
       { x: state.x, y: state.y, heading: state.heading, vx: state.vx ?? state.speed, vy: state.vy ?? 0, yawRate: state.yawRate ?? 0 },
@@ -384,7 +394,11 @@ async function simulateRun(
   const initialWheelUtil = doubleTrack && dynamicVehicle && gripConfig && gripMu !== undefined
     ? wheelUtilization(initialDynamic, { steering: 0, acceleration: 0 }, dynamicVehicle, gripConfig, gripMu, doubleTrack, downforce)
     : undefined;
-  const frames: ReplayFrame[] = [replayFrame(0, round(state.x, 3), round(state.y, 3), round(state.heading, 5), round(state.speed, 3), 0, 0, 0, gripMu === undefined ? undefined : 0, initialLoads, initialWheelLoads, initialWheelUtil)];
+  const initialGear = powertrain && gearSetupId && dynamicVehicle
+    ? advancePowertrain(powertrainState, state.vx ?? state.speed, 0, dynamicVehicle, powertrain, gearSetupId)
+    : undefined;
+  if (initialGear) powertrainState = initialGear.state;
+  const frames: ReplayFrame[] = [replayFrame(0, round(state.x, 3), round(state.y, 3), round(state.heading, 5), round(state.speed, 3), 0, 0, 0, gripMu === undefined ? undefined : 0, initialLoads, initialWheelLoads, initialWheelUtil, initialGear?.sample.gear, initialGear?.sample.engineRpm)];
 
   while (steps < fixture.maxSteps) {
     const arcLength = positiveModulo(gripMu === undefined ? progress : projection.s, pathSamples[pathSamples.length - 1].s);
@@ -454,6 +468,17 @@ async function simulateRun(
       steering = steeringAction * vehicle.maxSteeringAngleRad;
       commandedAcceleration = longitudinalAction * accelLimit;
     }
+    let powertrainSample: ReturnType<typeof advancePowertrain>["sample"] | undefined;
+    if (powertrain && gearSetupId && dynamicVehicle && dynamicState) {
+      const advanced = advancePowertrain(powertrainState, dynamicState.vx, commandedAcceleration, dynamicVehicle, powertrain, gearSetupId);
+      powertrainState = advanced.state;
+      powertrainSample = advanced.sample;
+      commandedAcceleration = powertrainSample.deliveredAccelerationMps2;
+      const pedalLimit = commandedAcceleration >= 0 ? dynamicVehicle.maxAccelerationMps2 : dynamicVehicle.maxBrakingMps2;
+      longitudinalAction = commandedAcceleration >= 0
+        ? powertrainSample.throttle
+        : commandedAcceleration / pedalLimit;
+    }
     const longitudinalLoad = roadLoadAcceleration(
       dynamicState ? dynamicState.vx : state.speed,
       roadLoad,
@@ -511,7 +536,7 @@ async function simulateRun(
     if (!corridorCoversSegment(movementStart, movementEnd, fixture.track.outer, fixture.track.inner)) {
       outcome = "off_track";
       state = next;
-      frames.push(replayFrame(round(steps * fixture.dtS, 1), round(state.x, 3), round(state.y, 3), round(state.heading, 5), round(state.speed, 3), round(Math.max(longitudinalAction, 0), 3), round(Math.max(-longitudinalAction, 0), 3), round(progress, 3), gripMu === undefined ? undefined : round(intervalUtilization, 6), intervalLoads, intervalWheelLoads, intervalWheelUtil));
+      frames.push(replayFrame(round(steps * fixture.dtS, 1), round(state.x, 3), round(state.y, 3), round(state.heading, 5), round(state.speed, 3), round(Math.max(longitudinalAction, 0), 3), round(Math.max(-longitudinalAction, 0), 3), round(progress, 3), gripMu === undefined ? undefined : round(intervalUtilization, 6), intervalLoads, intervalWheelLoads, intervalWheelUtil, powertrainSample?.gear, powertrainSample?.engineRpm));
       break;
     }
 
@@ -527,7 +552,7 @@ async function simulateRun(
     }
     state = next;
     projection = nextProjection;
-    frames.push(replayFrame(round(steps * fixture.dtS, 1), round(state.x, 3), round(state.y, 3), round(state.heading, 5), round(state.speed, 3), round(Math.max(longitudinalAction, 0), 3), round(Math.max(-longitudinalAction, 0), 3), round(progress, 3), gripMu === undefined ? undefined : round(intervalUtilization, 6), intervalLoads, intervalWheelLoads, intervalWheelUtil));
+    frames.push(replayFrame(round(steps * fixture.dtS, 1), round(state.x, 3), round(state.y, 3), round(state.heading, 5), round(state.speed, 3), round(Math.max(longitudinalAction, 0), 3), round(Math.max(-longitudinalAction, 0), 3), round(progress, 3), gripMu === undefined ? undefined : round(intervalUtilization, 6), intervalLoads, intervalWheelLoads, intervalWheelUtil, powertrainSample?.gear, powertrainSample?.engineRpm));
     if (outcome === "lap_complete") break;
 
     if (steps % PROGRESS_INTERVAL_STEPS === 0) {
@@ -545,6 +570,7 @@ async function simulateRun(
     ...(gripMu === undefined ? {} : { gripMu }),
     ...(downforceAreaM2 === undefined ? {} : { downforceAreaM2 }),
     ...(fourWheel ? { fourWheel: true } : {}),
+    ...(gearSetupId === undefined ? {} : { gearSetupId }),
     frames,
   };
 }
@@ -637,10 +663,18 @@ export async function simulateBaselineCaps(
   grips?: [number, number],
   downforceAreas?: [number, number],
   fourWheel = false,
+  gearSetupIds?: [GearSetupId, GearSetupId],
 ): Promise<[SandboxRun, SandboxRun]> {
   if (fixture.schemaVersion !== 1) throw new Error("Unsupported sandbox fixture schema");
   if (fixture.centerline.points.length !== fixture.centerline.curvature.length) throw new Error("Centerline curvature length mismatch");
   if (fixture.baselinePath.samples.length < 4) throw new Error("Baseline path is missing");
+  if (gearSetupIds) {
+    if (!fixture.powertrainConfig) throw new Error("Gearbox runs require powertrainConfig in the fixture");
+    validatePowertrainConfig(fixture.powertrainConfig);
+    if (gearSetupIds.some((id) => id !== "short" && id !== "long")) throw new Error("Unknown gearbox setup");
+    if (!grips || grips.some((mu) => !Number.isFinite(mu) || mu <= 0)) throw new Error("Gearbox runs require paired positive grip values");
+    if (!fixture.dynamicVehicle) throw new Error("Gearbox runs require dynamicVehicle configuration");
+  }
   if (grips || downforceAreas || fourWheel) {
     if (downforceAreas && !grips) throw new Error("Downforce runs also require paired grip values");
     if (fourWheel && !grips) throw new Error("Four-wheel runs also require paired grip values");
@@ -709,7 +743,7 @@ export async function simulateBaselineCaps(
       throw new Error("Four-wheel runs require valid doubleTrackConfig schemaVersion 1");
     }
   }
-  const first = await simulateRun(fixture, caps[0], setupIds[0], grips?.[0], downforceAreas?.[0], fourWheel, 0, onProgress);
-  const second = await simulateRun(fixture, caps[1], setupIds[1], grips?.[1], downforceAreas?.[1], fourWheel, 1, onProgress);
+  const first = await simulateRun(fixture, caps[0], setupIds[0], grips?.[0], downforceAreas?.[0], fourWheel, gearSetupIds?.[0], 0, onProgress);
+  const second = await simulateRun(fixture, caps[1], setupIds[1], grips?.[1], downforceAreas?.[1], fourWheel, gearSetupIds?.[1], 1, onProgress);
   return [first, second];
 }

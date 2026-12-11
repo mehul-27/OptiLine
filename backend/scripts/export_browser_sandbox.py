@@ -14,6 +14,7 @@ from optiline.core.planning.path import build_baseline_path
 from optiline.core.simulation.dynamic import (
     axle_normal_loads,
     step_dynamic_bicycle,
+    step_dynamic_bicycle_powertrain,
     tyre_utilization,
     wheel_normal_loads,
     wheel_tyre_utilization,
@@ -29,6 +30,11 @@ from optiline.core.vehicle.dynamic_config import (
     DynamicVehicleConfig,
 )
 from optiline.core.vehicle.dynamic_state import DynamicVehicleState
+from optiline.core.vehicle.powertrain import (
+    PowertrainConfig,
+    PowertrainState,
+    advance_powertrain,
+)
 from optiline.core.vehicle.road_load import (
     ROAD_LOAD_PRESET_SCHEMA_VERSION,
     ROAD_LOAD_PRESETS,
@@ -64,6 +70,24 @@ DOUBLE_TRACK_VALUES = {
     "frontTrackWidthM": 1.6,
     "rearTrackWidthM": 1.55,
     "frontRollDistribution": 0.55,
+}
+POWERTRAIN_VALUES: dict[str, Any] = {
+    "schemaVersion": 1,
+    "wheelRadiusM": 0.31,
+    "drivelineEfficiency": 0.90,
+    "idleRpm": 1000.0,
+    "shiftUpRpm": 6200.0,
+    "shiftDownRpm": 3300.0,
+    "gearRatios": [3.0, 1.9, 1.35, 1.05],
+    "torqueCurve": [
+        {"rpm": 1000.0, "torqueNm": 50.0},
+        {"rpm": 2000.0, "torqueNm": 65.0},
+        {"rpm": 3500.0, "torqueNm": 110.0},
+        {"rpm": 5000.0, "torqueNm": 115.0},
+        {"rpm": 6200.0, "torqueNm": 105.0},
+        {"rpm": 7000.0, "torqueNm": 80.0},
+    ],
+    "finalDriveBySetup": {"short": 4.8, "long": 3.7},
 }
 GRIP_PLANNER_RESERVE = 0.40
 _DYNAMIC_CAR_VALUES: dict[str, Any] = {
@@ -117,6 +141,20 @@ def _dynamic_state_dict(state: DynamicVehicleState) -> dict[str, float]:
         "vX": float(state.v_x_mps),
         "vY": float(state.v_y_mps),
         "yawRate": float(state.yaw_rate_radps),
+    }
+
+
+def _powertrain_sample_dict(sample: Any | None) -> dict[str, Any] | None:
+    if sample is None:
+        return None
+    return {
+        "gear": sample.gear,
+        "engineRpm": float(sample.engine_rpm),
+        "engineTorqueNm": float(sample.engine_torque_nm),
+        "throttle": float(sample.throttle),
+        "availableAccelerationMps2": float(sample.available_acceleration_mps2),
+        "deliveredAccelerationMps2": float(sample.delivered_acceleration_mps2),
+        "shifted": sample.shifted,
     }
 
 
@@ -290,6 +328,8 @@ def _dynamic_grip_rollout(
     road_load: RoadLoadConfig,
     downforce: DownforceConfig | None,
     double_track: DoubleTrackConfig | None = None,
+    powertrain_config: PowertrainConfig | None = None,
+    setup_id: str = "standard",
 ) -> dict[str, Any]:
     sim = DynamicSimulationConfig(dt_s=DT_S, integration_method="rk4")
     kinematic_vehicle = VehicleConfig(
@@ -327,9 +367,21 @@ def _dynamic_grip_rollout(
         reserve_fraction=GRIP_PLANNER_RESERVE,
         downforce=downforce,
     )
+    powertrain_state = PowertrainState() if powertrain_config is not None else None
     snapshots: list[dict[str, Any]] = []
     requested = set(SNAPSHOT_STEPS)
     initial_control = VehicleControl(0.0, 0.0)
+    initial_powertrain_sample = (
+        advance_powertrain(
+            state,
+            initial_control,
+            vehicle,
+            powertrain_state,
+            powertrain_config,
+        )[1]
+        if powertrain_state is not None and powertrain_config is not None
+        else None
+    )
     initial_wheel_loads = (
         wheel_normal_loads(
             state,
@@ -382,12 +434,15 @@ def _dynamic_grip_rollout(
                 if double_track is not None
                 else None
             ),
+            "powertrain": _powertrain_sample_dict(initial_powertrain_sample),
         },
     )
     peak_utilization = 0.0
     peak_downforce_n = 0.0
     peak_transfer_n = 0.0
     first_braking_limit_step: int | None = None
+    time_to_80_kph_s: float | None = None
+    shift_events: list[dict[str, Any]] = []
     action = VehicleControl(0.0, 0.0)
     terminated = False
     steps = 0
@@ -395,15 +450,52 @@ def _dynamic_grip_rollout(
         lookahead = max(6.0, 1.4 * state.v_x_mps)
         target_point = geometry_episode.centerline_point_ahead(lookahead)
         action = controller(state, geometry_episode.projected_arc_m, target_point)
+        state_before = state
+        if powertrain_config is not None and powertrain_state is not None:
+            state, powertrain_state, powertrain_sample = step_dynamic_bicycle_powertrain(
+                state,
+                action,
+                vehicle,
+                sim,
+                powertrain_state,
+                powertrain_config,
+                tyre_grip=tyre_grip,
+                downforce=downforce,
+                double_track=double_track,
+                road_load=road_load,
+            )
+            applied_action = VehicleControl(
+                action.steering_angle_rad,
+                powertrain_sample.delivered_acceleration_mps2,
+            )
+        else:
+            powertrain_sample = None
+            applied_action = action
+            state = step_dynamic_bicycle(
+                state,
+                applied_action,
+                vehicle,
+                sim,
+                tyre_grip=tyre_grip,
+                downforce=downforce,
+                double_track=double_track,
+                road_load=road_load,
+            )
         if double_track is None:
-            front_util, rear_util = tyre_utilization(state, action, vehicle, tyre_grip, downforce)
+            front_util, rear_util = tyre_utilization(
+                state_before,
+                applied_action,
+                vehicle,
+                tyre_grip,
+                downforce,
+            )
             wheel_utils = None
             interval_utilization = max(front_util, rear_util)
             wheel_loads = None
         else:
             wheel_utils = wheel_tyre_utilization(
-                state,
-                action,
+                state_before,
+                applied_action,
                 vehicle,
                 tyre_grip,
                 downforce,
@@ -411,8 +503,8 @@ def _dynamic_grip_rollout(
             )
             interval_utilization = max(wheel_utils)
             wheel_loads = wheel_normal_loads(
-                state,
-                action,
+                state_before,
+                applied_action,
                 vehicle,
                 tyre_grip,
                 downforce,
@@ -421,8 +513,8 @@ def _dynamic_grip_rollout(
         peak_utilization = max(peak_utilization, interval_utilization)
         if double_track is None:
             front_load, rear_load = axle_normal_loads(
-                state,
-                action,
+                state_before,
+                applied_action,
                 vehicle,
                 tyre_grip,
                 downforce,
@@ -430,7 +522,9 @@ def _dynamic_grip_rollout(
         else:
             assert wheel_loads is not None
             front_load, rear_load = sum(wheel_loads[:2]), sum(wheel_loads[2:])
-        current_downforce_n = downforce.total_downforce_n(state.v_x_mps) if downforce else 0.0
+        current_downforce_n = (
+            downforce.total_downforce_n(state_before.v_x_mps) if downforce else 0.0
+        )
         front_base_load = (
             vehicle.mass_kg * tyre_grip.gravity_mps2 * tyre_grip.front_static_load_fraction
             + current_downforce_n * downforce.front_balance
@@ -440,16 +534,6 @@ def _dynamic_grip_rollout(
         longitudinal_transfer_n = front_base_load - front_load
         peak_downforce_n = max(peak_downforce_n, current_downforce_n)
         peak_transfer_n = max(peak_transfer_n, abs(longitudinal_transfer_n))
-        state = step_dynamic_bicycle(
-            state,
-            action,
-            vehicle,
-            sim,
-            tyre_grip=tyre_grip,
-            downforce=downforce,
-            double_track=double_track,
-            road_load=road_load,
-        )
         geometry_step = geometry_episode.advance_state(
             VehicleState(
                 x_m=state.x_m,
@@ -459,6 +543,21 @@ def _dynamic_grip_rollout(
             ),
         )
         steps += 1
+        target_80_kph_mps = 80.0 / 3.6
+        if time_to_80_kph_s is None and state_before.v_x_mps < target_80_kph_mps <= state.v_x_mps:
+            fraction = (target_80_kph_mps - state_before.v_x_mps) / (
+                state.v_x_mps - state_before.v_x_mps
+            )
+            time_to_80_kph_s = (steps - 1 + fraction) * DT_S
+        if powertrain_sample is not None and powertrain_sample.shifted:
+            shift_events.append(
+                {
+                    "step": steps,
+                    "elapsedS": float(geometry_step.elapsed_s),
+                    "gear": powertrain_sample.gear,
+                    "engineRpm": float(powertrain_sample.engine_rpm),
+                },
+            )
         normalized_longitudinal = (
             action.longitudinal_acceleration_mps2 / vehicle.max_acceleration_mps2
             if action.longitudinal_acceleration_mps2 >= 0.0
@@ -466,7 +565,7 @@ def _dynamic_grip_rollout(
         )
         braking_at_limit = (
             first_braking_limit_step is None
-            and action.longitudinal_acceleration_mps2 <= -0.3
+            and applied_action.longitudinal_acceleration_mps2 <= -0.3
             and interval_utilization >= 0.95
         )
         if steps in requested or braking_at_limit or geometry_step.termination is not None:
@@ -497,6 +596,7 @@ def _dynamic_grip_rollout(
                     "wheelUtilization": (
                         [float(value) for value in wheel_utils] if wheel_utils is not None else None
                     ),
+                    "powertrain": _powertrain_sample_dict(powertrain_sample),
                 },
             )
         if braking_at_limit:
@@ -504,10 +604,13 @@ def _dynamic_grip_rollout(
         terminated = geometry_step.termination is not None
 
     return {
-        "setupId": "standard",
+        "setupId": setup_id,
         "mu": tyre_grip.mu,
         "downforceCoefficientAreaM2": downforce.coefficient_area_m2 if downforce else None,
         "doubleTrack": double_track is not None,
+        "timeTo80KphS": time_to_80_kph_s,
+        "gearShifts": shift_events,
+        "gearShiftCount": len(shift_events),
         "termination": geometry_step.termination or "time_limit",
         "lapTimeS": (
             float(geometry_step.lap_time_s) if geometry_step.lap_time_s is not None else None
@@ -631,6 +734,43 @@ def export(output_path: Path) -> dict[str, Any]:
             flush=True,
         )
 
+    powertrain_golden: dict[str, Any] = {}
+    high_downforce = DownforceConfig.model_validate(
+        {**downforce_config_values, "coefficientAreaM2": 2.8},
+    )
+    powertrain_grip = TyreGripConfig.model_validate(
+        {**grip_config_values, "mu": LOAD_TRANSFER_MU},
+    )
+    powertrain_base = {
+        key: value for key, value in POWERTRAIN_VALUES.items() if key != "finalDriveBySetup"
+    }
+    for setup_id, final_drive in POWERTRAIN_VALUES["finalDriveBySetup"].items():
+        powertrain = PowertrainConfig.model_validate(
+            {**powertrain_base, "finalDriveRatio": final_drive},
+        )
+        run = _dynamic_grip_rollout(
+            track,
+            dynamic_vehicle,
+            powertrain_grip,
+            road_load,
+            high_downforce,
+            double_track,
+            powertrain_config=powertrain,
+            setup_id=setup_id,
+        )
+        if (
+            run["termination"] != "lap_complete"
+            or run["timeTo80KphS"] is None
+            or run["gearShiftCount"] < 1
+        ):
+            raise RuntimeError(f"powertrain {setup_id} benchmark did not complete as expected")
+        powertrain_golden[setup_id] = run
+        print(
+            f"powertrain {setup_id}: {run['termination']} in {run['lapTimeS']:.3f}s, "
+            f"t80={run['timeTo80KphS']:.3f}s, shifts={run['gearShiftCount']}",
+            flush=True,
+        )
+
     fixture = {
         "schemaVersion": 1,
         "trackId": track.track_id,
@@ -672,6 +812,7 @@ def export(output_path: Path) -> dict[str, Any]:
         "gripConfig": grip_config_values,
         "downforceConfig": downforce_config_values,
         "doubleTrackConfig": DOUBLE_TRACK_VALUES,
+        "powertrainConfig": POWERTRAIN_VALUES,
         "gripPlannerReserveFraction": GRIP_PLANNER_RESERVE,
         "initialState": _state_dict(benchmark_start(track, SEED)),
         "setups": {
@@ -690,6 +831,7 @@ def export(output_path: Path) -> dict[str, Any]:
             "dynamicGripByMu": dynamic_grip_golden,
             "dynamicGripBySetup": dynamic_grip_setup_golden,
             "doubleTrackBySetup": double_track_grip_golden,
+            "powertrainBySetup": powertrain_golden,
         },
     }
     output_path.parent.mkdir(parents=True, exist_ok=True)
