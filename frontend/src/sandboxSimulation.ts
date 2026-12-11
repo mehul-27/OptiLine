@@ -57,9 +57,12 @@ export interface SandboxVehiclePreset {
   defaultGripMu: number;
   referenceTopSpeedMps: number;
   referenceTopSpeedSourceUrl: string;
+  tyreLoadSensitivitySourceUrl?: string;
   stockGearSetupId: GearSetupId;
   gripPlannerReserveFraction?: number;
   speedPlannerLookaheadM?: number;
+  steeringLookaheadTimeS?: number;
+  rollingStartSpeedMps?: number | null;
 }
 
 export interface RoadLoadConfig {
@@ -452,7 +455,8 @@ async function simulateRun(
   const orientation = -tangent[1] * forward[0] + tangent[0] * forward[1] > 0 ? 1 : -1;
   const normal: Point = [-tangent[1] * orientation, tangent[0] * orientation];
   const start = fixture.initialState;
-  let state: State = { ...start, ...(dynamicVehicle ? { vx: start.speed, vy: 0, yawRate: 0 } : {}) };
+  const startSpeed = Math.min(speedCap, Math.max(start.speed, carPreset?.rollingStartSpeedMps ?? start.speed));
+  let state: State = { ...start, speed: startSpeed, ...(dynamicVehicle ? { vx: startSpeed, vy: 0, yawRate: 0 } : {}) };
   let projection = project([state.x, state.y], points, cumulative);
   const initialSide = gateSide([state.x, state.y], gate[0], normal);
   let lapStart = initialSide === 0 && pointOnGate([state.x, state.y], gate, tangent, gateLength) ? 0 : null;
@@ -478,7 +482,6 @@ async function simulateRun(
   const initialGear = powertrain && gearSetupId && dynamicVehicle
     ? advancePowertrain(powertrainState, state.vx ?? state.speed, 0, dynamicVehicle, powertrain, gearSetupId)
     : undefined;
-  if (initialGear) powertrainState = initialGear.state;
   const frames: ReplayFrame[] = [replayFrame(0, round(state.x, 3), round(state.y, 3), round(state.heading, 5), round(state.speed, 3), 0, 0, 0, gripMu === undefined ? undefined : 0, initialLoads, initialWheelLoads, initialWheelUtil, initialGear?.sample.gear, initialGear?.sample.engineRpm)];
 
   while (steps < fixture.maxSteps) {
@@ -503,7 +506,7 @@ async function simulateRun(
     if (gripEnabled) {
       // Mirror the tuned dynamic-only pure-pursuit controller; target selection
       // uses projected track arc, while replay pedal channels remain hardware-normalized.
-      const lookahead = Math.max(6, 1.4 * dynamicState.vx);
+      const lookahead = Math.max(6, (carPreset?.steeringLookaheadTimeS ?? 1.4) * dynamicState.vx);
       const target = pointAtArcLength(projection.s + lookahead, points, cumulative, trackLength);
       const dx = target[0] - dynamicState.x;
       const dy = target[1] - dynamicState.y;
@@ -790,7 +793,9 @@ export async function simulateBaselineCaps(
     const selectedPowertrain = carPreset?.powertrainConfig ?? fixture.powertrainConfig;
     if (!selectedPowertrain) throw new Error("Gearbox runs require powertrainConfig in the fixture");
     validatePowertrainConfig(selectedPowertrain);
-    if (selectedGearSetupIds.some((id) => id !== "short" && id !== "long")) throw new Error("Unknown gearbox setup");
+    if (selectedGearSetupIds.some((id) => !Object.hasOwn(selectedPowertrain.finalDriveBySetup, id))) {
+      throw new Error("Unknown gearbox setup for the selected vehicle");
+    }
     if (!effectiveGrips || effectiveGrips.some((mu) => !Number.isFinite(mu) || mu <= 0)) throw new Error("Gearbox runs require paired positive grip values");
     if (!(carPreset?.dynamicVehicle ?? fixture.dynamicVehicle)) throw new Error("Gearbox runs require dynamicVehicle configuration");
   }
@@ -805,9 +810,20 @@ export async function simulateBaselineCaps(
         && Math.abs(carPreset.powertrainConfig.driveForceRearFraction - carPreset.driveForceRearFraction) > 1e-12) {
       throw new Error("Vehicle preset contains invalid physical metadata");
     }
-    if (carPreset.stockGearSetupId !== "short" && carPreset.stockGearSetupId !== "long") throw new Error("Vehicle preset has an invalid stock gearbox ID");
+    if (!Object.hasOwn(carPreset.powertrainConfig.finalDriveBySetup, carPreset.stockGearSetupId)) {
+      throw new Error("Vehicle preset stock gearbox ID is missing from its powertrain configuration");
+    }
     const reserve = carPreset.gripPlannerReserveFraction ?? fixture.gripPlannerReserveFraction ?? 0.4;
     if (!Number.isFinite(reserve) || reserve <= 0 || reserve > 1) throw new Error("Vehicle preset has an invalid gripPlannerReserveFraction");
+    if (carPreset.steeringLookaheadTimeS !== undefined
+      && (!Number.isFinite(carPreset.steeringLookaheadTimeS) || carPreset.steeringLookaheadTimeS < 0.25 || carPreset.steeringLookaheadTimeS > 3)) {
+      throw new Error("Vehicle preset has an invalid steeringLookaheadTimeS");
+    }
+    if (carPreset.rollingStartSpeedMps != null
+      && (!Number.isFinite(carPreset.rollingStartSpeedMps) || carPreset.rollingStartSpeedMps < 0
+        || carPreset.rollingStartSpeedMps > carPreset.dynamicVehicle.maxSpeedMps)) {
+      throw new Error("Vehicle preset has an invalid rollingStartSpeedMps");
+    }
   }
   if (effectiveGrips || effectiveDownforceAreas || fourWheel) {
     if (effectiveDownforceAreas && !effectiveGrips) throw new Error("Downforce runs also require paired grip values");

@@ -27,6 +27,18 @@ MAZDA_TOP_SPEED_SOURCE_URL = (
 PASSENGER_TYRE_LOAD_SENSITIVITY_SOURCE_URL = (
     "https://www.mdpi.com/2076-3417/15/22/12269#sec3dot3-applsci-15-12269"
 )
+RB19_2023_SOURCE_URL = "https://global.honda/en/F1/machine/2023_RedBullRB19/"
+RB19_2023_POWER_UNIT_SOURCE_URL = "https://global.honda/en/POWEREDbyHONDA/2023_Honda_rbpth001/"
+RB19_2023_ID = "red-bull-rb19-2023"
+RB19_2023_FIA_SPEED_TRAP_URL = (
+    "https://www.fia.com/sites/default/files/2023_11_gbr_f1_q0_timing_"
+    "qualifyingsessionmaximumspeeds_v01.pdf#page=1"
+)
+FIA_2023_TECHNICAL_REGULATIONS_URL = (
+    "https://www.fia.com/sites/default/files/fia_2023_formula_1_technical_regulations_-_"
+    "issue_6_-_2023-04-25.pdf"
+)
+TYRE_LOAD_SENSITIVITY_RESEARCH_URL = "https://doi.org/10.1080/00423114.2015.1093150"
 
 
 class NamedVehiclePreset(BaseModel):
@@ -82,6 +94,19 @@ class NamedVehiclePreset(BaseModel):
         allow_inf_nan=False,
     )
     stock_gear_setup_id: str = Field(alias="stockGearSetupId", min_length=1)
+    steering_lookahead_time_s: float = Field(
+        default=1.4,
+        alias="steeringLookaheadTimeS",
+        gt=0.0,
+        le=5.0,
+        allow_inf_nan=False,
+    )
+    rolling_start_speed_mps: float | None = Field(
+        default=None,
+        alias="rollingStartSpeedMps",
+        gt=0.0,
+        allow_inf_nan=False,
+    )
 
     @model_validator(mode="after")
     def validate_preset(self) -> NamedVehiclePreset:
@@ -91,6 +116,11 @@ class NamedVehiclePreset(BaseModel):
             raise ValueError("gripConfig.mu must match defaultGripMu")
         if self.double_track_config.schema_version != 1:
             raise ValueError("unsupported doubleTrackConfig version")
+        if (
+            self.rolling_start_speed_mps is not None
+            and self.rolling_start_speed_mps > self.dynamic_vehicle.max_speed_mps
+        ):
+            raise ValueError("rollingStartSpeedMps must not exceed maxSpeedMps")
         if not math.isclose(
             self.drive_force_rear_fraction,
             float(self.powertrain_config.get("driveForceRearFraction", -1.0)),
@@ -252,6 +282,151 @@ MAZDA_MX5_2024_SPORT = NamedVehiclePreset.model_validate(
         "gripPlannerReserveFraction": 0.40,
         "speedPlannerLookaheadM": 80.0,
         "stockGearSetupId": "long",
+        "steeringLookaheadTimeS": 1.4,
+        "rollingStartSpeedMps": None,
+    },
+)
+
+# Public team/manufacturer data is sparse for contemporary F1 cars. Only the
+# architecture and regulatory minimum mass are treated as anchors; the hidden
+# torque curve, aero map, tyre curve and inertias below are explicit estimates.
+RED_BULL_RB19_2023 = NamedVehiclePreset.model_validate(
+    {
+        "schemaVersion": 1,
+        "carId": RB19_2023_ID,
+        "name": "2023 Red Bull Racing RB19 (estimated model)",
+        "year": 2023,
+        "trim": "RB19, representative race setup",
+        "sourceUrl": RB19_2023_SOURCE_URL,
+        "publishedSpecs": {
+            "powerUnitArchitecture": "1.6 L turbocharged V6 hybrid",
+            "gearbox": "8 forward ratios represented; exact RB19 gear ratios are not public",
+            "minimumMassKgWithDriver": 798.0,
+            "fuelExcludedFromMinimumMass": True,
+            "driverReferenceMassKg": 80.0,
+            "engineMaximumRpm": 15000.0,
+            "mguKMaximumPowerKw": 120.0,
+            "mguKEnergyRecoveryMjPerLap": 2.0,
+            "mguKEnergyDeploymentMjPerLap": 4.0,
+            "driveLayout": "mid-engine rear-wheel drive",
+            "maximumWheelbaseAllowedM": 3.6,
+            "tyres": "Pirelli 18-inch F1 slicks (dry compound represented)",
+            "publishedPeakPowerKw": None,
+            "publishedAeroMap": None,
+            "manufacturerCarSourceUrl": RB19_2023_SOURCE_URL,
+            "manufacturerPowerUnitSourceUrl": RB19_2023_POWER_UNIT_SOURCE_URL,
+            "regulationSourceUrl": FIA_2023_TECHNICAL_REGULATIONS_URL,
+        },
+        "estimatedAssumptions": {
+            "mass": (
+                "798 kg with driver reference (80 kg), excluding fuel, as stated by Honda; "
+                "real race mass is higher with fuel and varies by event."
+            ),
+            "powertrain": (
+                "Approximate 750 kW combined peak envelope; 2023 race deployment and "
+                "recovery are not simulated."
+            ),
+            "tyres": (
+                "Nominal mu 1.8 is an effective dry-tyre estimate, not a published Pirelli "
+                "coefficient or compound model."
+            ),
+            "aerodynamics": (
+                "Downforce coefficient-area is an estimated representative high-downforce "
+                "setup. Drag area is calibrated to the FIA 326.1 km/h British GP qualifying "
+                "session maximum-speed trap, not an independent RB19 measurement. No "
+                "ride-height, DRS, yaw, wind, or floor map model."
+            ),
+            "geometry": (
+                "Wheelbase is set to the 3.6 m regulatory maximum, not a disclosed RB19 "
+                "measurement; track widths, CG, yaw inertia and cornering stiffness are "
+                "estimated because homologated values are not public."
+            ),
+            "simulationLimit": (
+                "Four tyre contact loads with a quasi-steady combined-slip capacity; not a "
+                "full vehicle CFD, transient tyre, hybrid-energy, or suspension simulation."
+            ),
+            "lapReference": (
+                "Silverstone lap time is a model output; official 2023 pole 86.720 s and "
+                "race fastest 90.275 s are comparisons, not lap-time calibration targets."
+            ),
+        },
+        "dynamicVehicle": {
+            "schema_version": 1,
+            "name": "2023 RB19 (estimated four-wheel capacity model)",
+            "model_type": "dynamic_single_track",
+            "mass_kg": 798.0,
+            "yaw_inertia_kg_m2": 1450.0,
+            "front_axle_distance_m": 1.98,
+            "rear_axle_distance_m": 1.62,
+            "front_cornering_stiffness_n_per_rad": 260000.0,
+            "rear_cornering_stiffness_n_per_rad": 300000.0,
+            "max_steering_angle_rad": 0.55,
+            "max_acceleration_mps2": 16.0,
+            "max_braking_mps2": 25.0,
+            "max_speed_mps": 110.0,
+            "low_speed_transition_start_mps": 2.0,
+            "low_speed_transition_end_mps": 4.0,
+        },
+        "gripConfig": {
+            "schemaVersion": 1,
+            "mu": 1.8,
+            "gravityMps2": 9.80665,
+            "frontStaticLoadFraction": 0.45,
+            "centerOfGravityHeightM": 0.35,
+            "loadSensitivityExponent": 0.08,
+            "referenceMassKg": 798.0,
+        },
+        "downforceConfig": {
+            "schemaVersion": 1,
+            "coefficientAreaM2": 8.0,
+            "frontBalance": 0.42,
+            "airDensityKgM3": 1.225,
+        },
+        "doubleTrackConfig": {
+            "schemaVersion": 1,
+            "frontTrackWidthM": 1.65,
+            "rearTrackWidthM": 1.60,
+            "frontRollDistribution": 0.50,
+        },
+        "powertrainConfig": {
+            "schemaVersion": 1,
+            "wheelRadiusM": 0.36,
+            "drivelineEfficiency": 0.94,
+            "driveForceRearFraction": 1.0,
+            "idleRpm": 4000.0,
+            "shiftUpRpm": 15000.0,
+            "shiftDownRpm": 9500.0,
+            "gearRatios": [3.05, 2.48, 2.08, 1.78, 1.56, 1.39, 1.24, 1.11],
+            "finalDriveBySetup": {"race": 5.0},
+            "torqueCurve": [
+                {"rpm": 4000.0, "torqueNm": 300.0},
+                {"rpm": 6000.0, "torqueNm": 430.0},
+                {"rpm": 8000.0, "torqueNm": 560.0},
+                {"rpm": 10000.0, "torqueNm": 716.2},
+                {"rpm": 12000.0, "torqueNm": 596.8},
+                {"rpm": 15000.0, "torqueNm": 477.5}
+            ]
+        },
+        "roadLoadConfig": {
+            "schemaVersion": 1,
+            "massKg": 798.0,
+            "gravityMps2": 9.80665,
+            "airDensityKgM3": 1.225,
+            "dragCoefficient": 1.0,
+            "frontalAreaM2": 1.53,
+            "rollingResistanceCoefficient": 0.015,
+        },
+        "driveForceRearFraction": 1.0,
+        "peakPowerKw": 750.0,
+        "defaultGripMu": 1.8,
+        "referenceTopSpeedMps": 326.1 / 3.6,
+        "referenceTopSpeedSourceUrl": RB19_2023_FIA_SPEED_TRAP_URL,
+        "tyreLoadSensitivitySourceUrl": TYRE_LOAD_SENSITIVITY_RESEARCH_URL,
+        "gripPlannerReserveFraction": 0.40,
+        "speedPlannerLookaheadM": 65.0,
+        "stockGearSetupId": "race",
+        "steeringLookaheadTimeS": 0.95,
+        "rollingStartSpeedMps": 65.0,
     },
 )
 

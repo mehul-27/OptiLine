@@ -11,6 +11,8 @@ from optiline.core.vehicle.dynamic_state import DynamicVehicleState
 from optiline.core.vehicle.presets import (
     MAZDA_MX5_2024_SPORT,
     MAZDA_MX5_2024_SPORT_ID,
+    RB19_2023_ID,
+    RED_BULL_RB19_2023,
     add_center_ballast,
 )
 from optiline.core.vehicle.state import VehicleControl
@@ -49,6 +51,29 @@ def test_mazda_preset_has_published_anchors_and_explicit_estimates() -> None:
     )
     assert preset.powertrain_for_setup("long").final_drive_ratio == 2.866
     assert preset.powertrain_for_setup("long").drive_force_rear_fraction == 1.0
+
+
+def test_rb19_preset_separates_published_data_from_estimates() -> None:
+    preset = RED_BULL_RB19_2023
+    specs = preset.published_specs
+
+    assert preset.car_id == RB19_2023_ID
+    assert specs["minimumMassKgWithDriver"] == 798.0
+    assert specs["engineMaximumRpm"] == 15000.0
+    assert specs["mguKMaximumPowerKw"] == 120.0
+    assert specs["maximumWheelbaseAllowedM"] == 3.6
+    assert specs["publishedPeakPowerKw"] is None
+    assert "estimate" in preset.name.lower()
+    assert preset.dynamic_vehicle.mass_kg == 798.0
+    assert preset.default_grip_mu == 1.8
+    assert preset.downforce_config.coefficient_area_m2 == 8.0
+    assert preset.powertrain_for_setup("race").shift_up_rpm == 15000.0
+    assert preset.reference_top_speed_mps == pytest.approx(326.1 / 3.6)
+    assert preset.grip_planner_reserve_fraction == pytest.approx(0.40)
+    assert preset.speed_planner_lookahead_m == 65.0
+    assert preset.steering_lookahead_time_s == pytest.approx(0.95)
+    assert preset.rolling_start_speed_mps == pytest.approx(65.0)
+    assert "not an independent" in preset.estimated_assumptions["aerodynamics"]
 
 
 def test_rwd_positive_force_is_rear_only_and_braking_is_shared() -> None:
@@ -233,3 +258,36 @@ def test_python_miata_performance_matches_exported_lap_and_speed_references() ->
             expected["peakOneSecondCgLateralAccelMps2"],
             abs=1e-6,
         )
+
+
+def test_python_rb19_performance_matches_exported_complete_lap() -> None:
+    fixture = json.loads(
+        (Path(__file__).resolve().parents[3] / "frontend/public/sandbox/silverstone.json")
+        .read_text(encoding="utf-8"),
+    )
+    preset = RED_BULL_RB19_2023
+    track = load_track(TRACK_PATH)
+    expected = fixture["golden"]["rb19Performance"]
+    actual = _dynamic_grip_rollout(
+        track,
+        preset.dynamic_vehicle,
+        preset.grip_config,
+        preset.road_load_config,
+        preset.downforce_config,
+        preset.double_track_config,
+        powertrain_config=preset.powertrain_for_setup(preset.stock_gear_setup_id),
+        setup_id=preset.stock_gear_setup_id,
+        car_id=preset.car_id,
+        planner_reserve_fraction=preset.grip_planner_reserve_fraction,
+        speed_planner_lookahead_m=preset.speed_planner_lookahead_m,
+        measure_lateral=True,
+        initial_speed_mps=preset.rolling_start_speed_mps,
+        steering_lookahead_time_s=preset.steering_lookahead_time_s,
+    )
+
+    assert actual["termination"] == expected["termination"] == "lap_complete"
+    assert actual["carId"] == expected["carId"] == RB19_2023_ID
+    assert actual["lapTimeS"] == pytest.approx(expected["lapTimeS"], abs=1e-6)
+    assert actual["peakSpeedMps"] == pytest.approx(expected["peakSpeedMps"], abs=1e-6)
+    assert actual["progressM"] == pytest.approx(expected["progressM"], abs=1e-6)
+    assert actual["snapshots"][0]["state"]["speed"] == pytest.approx(65.0)

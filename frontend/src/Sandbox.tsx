@@ -3,7 +3,12 @@ import { ReplayPlayer, type Replay, type Run } from "./ReplayPlayer";
 import { formatSpeed } from "./speed";
 import { VehicleProfile, powerToWeight, type VehicleProfileData } from "./VehicleProfile";
 
-type CarPreset = VehicleProfileData & { defaultGripMu?: number; stockGearSetupId: GearSetup };
+type CarPreset = VehicleProfileData & {
+  defaultGripMu?: number;
+  stockGearSetupId: string;
+  downforceConfig: { coefficientAreaM2: number };
+  powertrainConfig: { finalDriveBySetup: Record<string, number> };
+};
 
 type Fixture = {
   schemaVersion: number;
@@ -21,16 +26,23 @@ type WorkerReply =
 type SandboxRun = Run & { massKg: number };
 type SimulationResult = { replay: Replay; runs: [SandboxRun, ...SandboxRun[]]; id: number; ballastOnly: boolean };
 
-const caps = [12, 16, 20, 24, 28, 32, 140 / 3.6, 160 / 3.6, 180 / 3.6, 200 / 3.6];
+const caps = [12, 16, 20, 24, 28, 32, ...[140, 160, 180, 200, 220, 240, 260, 280, 300, 320].map((kmh) => kmh / 3.6)];
 const gripOptions = [0.4, 0.55, 0.7, 0.85, 1, 1.2];
 const downforceOptions = [{ area: 0, label: "Off" }, { area: 1.4, label: "Low" }, { area: 2.8, label: "High" }];
 const dragSetups = { standard: "Standard drag", low_drag: "Low drag" } as const;
-const gearSetups = { short: "Short (experimental)", long: "Stock" } as const;
+const gearLabels: Record<string, string> = { short: "Short (experimental)", long: "Stock", race: "Silverstone estimate" };
 type DragSetup = keyof typeof dragSetups;
-type GearSetup = keyof typeof gearSetups;
 const fixtureUrl = `${import.meta.env.BASE_URL}sandbox/silverstone.json`;
-const carId = "mazda-mx5-2024-sport";
-type RunSetup = { cap: number | null; drag: DragSetup; grip: number; downforce: number; gearing: GearSetup; ballast: number };
+const defaultCarId = "mazda-mx5-2024-sport";
+type RunSetup = { cap: number | null; drag: DragSetup; grip: number; downforce: number; gearing: string; ballast: number };
+
+function aeroOptions(car: CarPreset) {
+  const reference = car.downforceConfig.coefficientAreaM2;
+  return reference > 0 ? [
+    { area: 0, label: "Off" }, { area: reference * 0.85, label: "Reduced" },
+    { area: reference, label: "Reference" }, { area: reference * 1.1, label: "Increased" },
+  ] : downforceOptions;
+}
 
 function SetupControls({ run, setup, car, onChange, disabled }: {
   run: "A" | "B";
@@ -40,7 +52,11 @@ function SetupControls({ run, setup, car, onChange, disabled }: {
   disabled: boolean;
 }) {
   const { cap, drag, grip, downforce, gearing, ballast } = setup;
-  const availableGrip = [...new Set([...gripOptions, car.defaultGripMu ?? 0.7])].sort((a, b) => a - b);
+  const referenceGrip = car.defaultGripMu ?? 0.7;
+  const carGripOptions = car.carId === "red-bull-rb19-2023"
+    ? [referenceGrip, Math.round(referenceGrip * 90) / 100, Math.round(referenceGrip * 110) / 100]
+    : [...gripOptions, referenceGrip];
+  const availableGrip = [...new Set(carGripOptions)].sort((a, b) => a - b);
   return (
     <fieldset className={`setup-controls${run === "B" ? " alternate" : ""}`} disabled={disabled}>
       <legend>Run {run}</legend>
@@ -57,17 +73,17 @@ function SetupControls({ run, setup, car, onChange, disabled }: {
       </label>
       <label>Reference tyre grip
         <select value={grip} aria-describedby="grip-help" onChange={(event) => onChange({ ...setup, grip: Number(event.target.value) })}>
-          {availableGrip.map((value) => <option key={value} value={value}>{value.toFixed(2)}{value === car.defaultGripMu ? " (stock estimate)" : ""}</option>)}
+          {availableGrip.map((value) => <option key={value} value={value}>{value.toFixed(2)}{value === referenceGrip ? " (reference estimate)" : ""}</option>)}
         </select>
       </label>
       <label>Downforce
         <select value={downforce} aria-describedby="downforce-help" onChange={(event) => onChange({ ...setup, downforce: Number(event.target.value) })}>
-          {downforceOptions.map(({ area, label }) => <option key={area} value={area}>{label}</option>)}
+          {aeroOptions(car).map(({ area, label }) => <option key={area} value={area}>{label}</option>)}
         </select>
       </label>
       <label>Gearing
-        <select value={gearing} aria-describedby="gearing-help" onChange={(event) => onChange({ ...setup, gearing: event.target.value as GearSetup })}>
-          {Object.entries(gearSetups).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+        <select value={gearing} aria-describedby="gearing-help" onChange={(event) => onChange({ ...setup, gearing: event.target.value })}>
+          {Object.keys(car.powertrainConfig.finalDriveBySetup).map((id) => <option key={id} value={id}>{gearLabels[id] ?? id}</option>)}
         </select>
       </label>
       <label>Centred ballast
@@ -113,13 +129,13 @@ function metrics(run: Run) {
   return { peakSpeedMps, peakDownforceN, brakeTime, capThrottle, gripLimitTime, peakGripUnderBraking, result, timeToTarget, shifts };
 }
 
-function tuningLabel({ drag, grip, downforce, gearing }: RunSetup): string {
-  const aero = downforceOptions.find(({ area }) => area === downforce)?.label ?? "Custom";
-  return `${gearSetups[gearing]} gearing · ${dragSetups[drag]} · Grip ${grip.toFixed(2)} · Downforce ${aero.toLowerCase()}`;
+function tuningLabel({ drag, grip, downforce, gearing }: RunSetup, car: CarPreset): string {
+  const aero = aeroOptions(car).find(({ area }) => area === downforce)?.label ?? "Custom";
+  return `${gearLabels[gearing] ?? gearing} gearing · ${dragSetups[drag]} · Grip ${grip.toFixed(2)} · Downforce ${aero.toLowerCase()}`;
 }
 
-function setupLabel(setup: RunSetup): string {
-  return `${setup.ballast ? `+${setup.ballast} kg ballast` : "No ballast"} · ${tuningLabel(setup)}`;
+function setupLabel(setup: RunSetup, car: CarPreset): string {
+  return `${setup.ballast ? `+${setup.ballast} kg ballast` : "No ballast"} · ${tuningLabel(setup, car)}`;
 }
 
 function speedLimitLabel(cap: RunSetup["cap"]): string {
@@ -132,7 +148,7 @@ function SetupSummary({ run, setup, car }: { run: "A" | "B"; setup: RunSetup; ca
     <div className={`setup-summary${run === "B" ? " alternate" : ""}`}>
       <h2>Run {run} <span>{setup.ballast === 0 ? "No ballast" : `+${setup.ballast} kg ballast`}</span></h2>
       <p><strong>{Math.round(mass).toLocaleString("en-US")}&nbsp;kg</strong> <span>{powerToWeight(car.peakPowerKw, mass)}</span></p>
-      <small>{speedLimitLabel(setup.cap)} · {tuningLabel(setup)}</small>
+      <small>{speedLimitLabel(setup.cap)} · {tuningLabel(setup, car)}</small>
     </div>
   );
 }
@@ -142,6 +158,7 @@ export function Sandbox() {
   const [loadError, setLoadError] = useState("");
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [advanced, setAdvanced] = useState(false);
+  const [carId, setCarId] = useState(defaultCarId);
   const [runMode, setRunMode] = useState<"single" | "compare">("compare");
   const [draftA, setDraftA] = useState<RunSetup | null>(null);
   const [draftB, setDraftB] = useState<RunSetup | null>(null);
@@ -151,9 +168,18 @@ export function Sandbox() {
   const sequence = useRef(0);
   const inflight = useRef<Worker | null>(null);
   const car = fixture?.vehiclePresets?.[carId];
-  const baseSetup: RunSetup = { cap: null, drag: "standard", grip: car?.defaultGripMu ?? 0.7, downforce: 0, gearing: car?.stockGearSetupId ?? "long", ballast: 0 };
+  const baseSetup: RunSetup = { cap: null, drag: "standard", grip: car?.defaultGripMu ?? 0.7,
+    downforce: car?.downforceConfig.coefficientAreaM2 ?? 0, gearing: car?.stockGearSetupId ?? "long", ballast: 0 };
   const setupA = draftA ?? baseSetup;
-  const setupB = draftB ?? { ...baseSetup, ballast: 75 };
+  const setupB = draftB ?? { ...baseSetup, ballast: carId === defaultCarId ? 75 : 20 };
+
+  function chooseCar(nextCarId: string) {
+    setCarId(nextCarId);
+    setDraftA(null);
+    setDraftB(null);
+    setResult(null);
+    setError("");
+  }
 
   function endTask() {
     inflight.current?.terminate();
@@ -167,7 +193,7 @@ export function Sandbox() {
       if (!response.ok) throw new Error(`Unable to load Silverstone (HTTP ${response.status})`);
       const data = await response.json() as Fixture;
       const length = data.baselinePath?.samples.at(-1)?.s;
-      const preset = data.vehiclePresets?.[carId];
+      const preset = data.vehiclePresets?.[defaultCarId];
       if (data.schemaVersion !== 1 || data.trackId !== "silverstone-mapped" ||
           typeof length !== "number" || !Number.isFinite(length) || length <= 0 ||
           preset?.schemaVersion !== 1 || !Number.isFinite(preset.dynamicVehicle?.massKg) || preset.dynamicVehicle.massKg <= 0 ||
@@ -209,8 +235,8 @@ export function Sandbox() {
           setError(data.message);
           return;
         }
-        const a = { ...data.runs[0], label: `${runMode === "compare" ? "A · " : ""}${speedLimitLabel(setupA.cap)}`, setupLabel: setupLabel(setupA), manualSpeedLimit: setupA.cap !== null, tyreModel: { config: car.gripConfig, referenceGrip: setupA.grip } };
-        const b = data.runs[1] && { ...data.runs[1], label: `B · ${speedLimitLabel(setupB.cap)}`, setupLabel: setupLabel(setupB), manualSpeedLimit: setupB.cap !== null, tyreModel: { config: car.gripConfig, referenceGrip: setupB.grip } };
+        const a = { ...data.runs[0], label: `${runMode === "compare" ? "A · " : ""}${speedLimitLabel(setupA.cap)}`, setupLabel: setupLabel(setupA, car), manualSpeedLimit: setupA.cap !== null, tyreModel: { config: car.gripConfig, referenceGrip: setupA.grip } };
+        const b = data.runs[1] && { ...data.runs[1], label: `B · ${speedLimitLabel(setupB.cap)}`, setupLabel: setupLabel(setupB, car), manualSpeedLimit: setupB.cap !== null, tyreModel: { config: car.gripConfig, referenceGrip: setupB.grip } };
         setResult({
           id: ++sequence.current,
           runs: b ? [a, b] : [a],
@@ -247,7 +273,11 @@ export function Sandbox() {
         </div>
         <div className="session-meta"><span>Model <strong>Four-wheel dynamics</strong></span><span>Controller <strong>Grip-aware centreline</strong></span></div>
       </div>
-      {car ? <VehicleProfile car={car} /> : <div className="load-state vehicle-loading" role={loadError ? "alert" : "status"}>
+      {car ? <VehicleProfile car={car} selection={<label className="vehicle-chooser">Car
+        <select value={carId} onChange={(event) => chooseCar(event.target.value)} disabled={progress !== null}>
+          {Object.entries(fixture?.vehiclePresets ?? {}).map(([id, preset]) => <option value={id} key={id}>{preset.name}</option>)}
+        </select>
+      </label>} /> : <div className="load-state vehicle-loading" role={loadError ? "alert" : "status"}>
         <p>{loadError || "Loading the Silverstone car…"}</p>
         {loadError && <button type="button" onClick={() => { setLoadError(""); setLoadAttempt(loadAttempt + 1); }}>Try again</button>}
       </div>}
@@ -265,7 +295,7 @@ export function Sandbox() {
         {advanced ? <>
         <div className="setup-hints">
           <p id="drag-help"><strong>Drag</strong> Low drag is an experiment with less air resistance and lower throttle at steady speed.</p>
-          <p id="grip-help"><strong>Tyre grip</strong> This sets grip at the stock tyre load. As a tyre takes more load, it gains less grip per extra kilogram.</p>
+          <p id="grip-help"><strong>Tyre grip</strong> This sets grip at the reference tyre load. As a tyre takes more load, it gains less grip per extra kilogram.</p>
           <p id="downforce-help"><strong>Downforce</strong> Air presses the car into the track. The effect gets stronger at speed and gives the tyres more grip.</p>
           <p id="gearing-help"><strong>Gearing</strong> Short gears give the wheels more torque at the same engine RPM and reach shift points at lower speeds.</p>
         </div>
@@ -304,7 +334,9 @@ export function Sandbox() {
                   <div><dt>Power to weight</dt><dd>{powerToWeight(car.peakPowerKw, run.massKg)}</dd></div>
                   <div><dt>Peak speed</dt><dd>{formatSpeed(peakSpeedMps)}</dd></div>
                   <div><dt>Brake ≥ 5%</dt><dd>{brakeTime.toFixed(1)}&nbsp;s</dd></div>
-                  <div><dt>Time to 80 km/h</dt><dd>{timeToTarget === null ? "—" : `${timeToTarget.toFixed(2)}\u00a0s`}</dd></div>
+                  {timeToTarget === 0
+                    ? <div><dt>Replay start speed</dt><dd>{formatSpeed(run.frames[0][4])}</dd></div>
+                    : <div><dt>Time to 80 km/h</dt><dd>{timeToTarget === null ? "—" : `${timeToTarget.toFixed(2)}\u00a0s`}</dd></div>}
                   {advanced && <>
                   {run.manualSpeedLimit !== false && <div><dt>At-limit throttle</dt><dd>{capThrottle === null ? "—" : `${capThrottle.toFixed(1)}%`}</dd></div>}
                   <div><dt>Peak grip under braking</dt><dd>{brakeTime > 0 ? `${(peakGripUnderBraking * 100).toFixed(1)}%` : "—"}</dd></div>

@@ -478,6 +478,52 @@ test("Miata vehicle-limit laps are uncapped by the old 32 m/s preset", async () 
   }
 });
 
+test("RB19 estimated four-wheel run matches Python snapshots with its race gearbox", async () => {
+  const carId = "red-bull-rb19-2023";
+  const preset = fixture.vehiclePresets[carId];
+  const reference = fixture.golden.rb19Performance;
+  assert.ok(preset, "Python exported the RB19 named preset");
+  assert.ok(reference, "Python exported RB19 Silverstone parity references");
+  assert.equal(preset.stockGearSetupId, "race");
+  assert.equal(preset.powertrainConfig.gearRatios.length, 8);
+  assert.equal(preset.dynamicVehicle.massKg, 798);
+  assert.equal(reference.termination, "lap_complete");
+
+  const [run] = await simulateBaselineCaps(
+    fixture, [preset.dynamicVehicle.maxSpeedMps, preset.dynamicVehicle.maxSpeedMps], () => {},
+    ["standard", "standard"], [preset.defaultGripMu, preset.defaultGripMu],
+    [preset.downforceConfig.coefficientAreaM2, preset.downforceConfig.coefficientAreaM2],
+    true, undefined, carId, [0, 0], 1,
+  );
+  assert.equal(run.outcome, reference.termination);
+  assert.equal(run.gearSetupId, "race");
+  assert.equal(run.carId, carId);
+  assert.equal(run.massKg, 798);
+  assert.equal(run.frames.length - 1, reference.steps);
+  close(run.lapTime, reference.lapTimeS, 0.001, "RB19 estimated-model lap time");
+  close(Math.max(...run.frames.map((frame) => frame[4])), reference.peakSpeedMps, 0.005, "RB19 peak Silverstone speed");
+
+  for (const sample of reference.snapshots) {
+    const frame = run.frames[sample.step];
+    const label = `RB19 step ${sample.step}`;
+    assert.ok(frame, `${label} frame exists`);
+    close(frame[0], sample.elapsedS, 1e-9, `${label} clock`);
+    close(frame[1], sample.state.x, 0.01, `${label} x`);
+    close(frame[2], sample.state.y, 0.01, `${label} y`);
+    close(frame[3], sample.state.heading, 0.0001, `${label} heading`);
+    close(frame[4], sample.state.speed, 0.005, `${label} speed`);
+    close(frame[7], sample.progressM, 0.01, `${label} progress`);
+    close(frame[8], sample.tyreUtilization, 0.000002, `${label} tyre utilization`);
+    close(frame[11], sample.downforceN, 0.05, `${label} downforce`);
+    for (let wheel = 0; wheel < 4; wheel += 1) {
+      close(frame[12 + wheel], sample.wheelNormalLoadsN[wheel], 1, `${label} wheel ${wheel} load`);
+      close(frame[16 + wheel], sample.wheelUtilization[wheel], 0.000002, `${label} wheel ${wheel} utilization`);
+    }
+    assert.equal(frame[20], sample.powertrain.gear, `${label} gear`);
+    close(frame[21], sample.powertrain.engineRpm, 0.1, `${label} engine RPM`);
+  }
+});
+
 test("the original 32 m/s Miata comparison remains reproducible", async () => {
   const carId = "mazda-mx5-2024-sport";
   const legacyFixture = structuredClone(fixture);

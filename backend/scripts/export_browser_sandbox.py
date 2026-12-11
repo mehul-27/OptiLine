@@ -37,6 +37,7 @@ from optiline.core.vehicle.powertrain import (
 )
 from optiline.core.vehicle.presets import (
     MAZDA_MX5_2024_SPORT,
+    RED_BULL_RB19_2023,
     NamedVehiclePreset,
     add_center_ballast,
 )
@@ -208,6 +209,8 @@ def _vehicle_preset_json(preset: NamedVehiclePreset) -> dict[str, Any]:
         "gripPlannerReserveFraction": preset.grip_planner_reserve_fraction,
         "speedPlannerLookaheadM": preset.speed_planner_lookahead_m,
         "stockGearSetupId": preset.stock_gear_setup_id,
+        "steeringLookaheadTimeS": preset.steering_lookahead_time_s,
+        "rollingStartSpeedMps": preset.rolling_start_speed_mps,
     }
 
 
@@ -368,6 +371,8 @@ def _dynamic_grip_rollout(
     planner_reserve_fraction: float = GRIP_PLANNER_RESERVE,
     speed_planner_lookahead_m: float = 20.0,
     measure_lateral: bool = False,
+    initial_speed_mps: float | None = None,
+    steering_lookahead_time_s: float = 1.4,
 ) -> dict[str, Any]:
     sim = DynamicSimulationConfig(dt_s=DT_S, integration_method="rk4")
     kinematic_vehicle = VehicleConfig(
@@ -388,6 +393,13 @@ def _dynamic_grip_rollout(
         road_load=road_load,
     )
     start = benchmark_start(track, SEED)
+    if initial_speed_mps is not None:
+        start = VehicleState(
+            x_m=start.x_m,
+            y_m=start.y_m,
+            heading_rad=start.heading_rad,
+            speed_mps=initial_speed_mps,
+        )
     geometry_step = geometry_episode.reset(start)
     state = DynamicVehicleState(
         x_m=start.x_m,
@@ -490,7 +502,7 @@ def _dynamic_grip_rollout(
     terminated = False
     steps = 0
     while not terminated and steps < MAX_STEPS:
-        lookahead = max(6.0, 1.4 * state.v_x_mps)
+        lookahead = max(6.0, steering_lookahead_time_s * state.v_x_mps)
         target_point = geometry_episode.centerline_point_ahead(lookahead)
         action = controller(state, geometry_episode.projected_arc_m, target_point)
         state_before = state
@@ -969,6 +981,44 @@ def export(output_path: Path) -> dict[str, Any]:
     ):
         raise RuntimeError("Mazda straight-line speed is outside the reference tolerance")
 
+    rb19 = RED_BULL_RB19_2023
+    rb19_powertrain = rb19.powertrain_for_setup(rb19.stock_gear_setup_id)
+    rb19_run = _dynamic_grip_rollout(
+        track,
+        rb19.dynamic_vehicle,
+        rb19.grip_config,
+        rb19.road_load_config,
+        rb19.downforce_config,
+        rb19.double_track_config,
+        powertrain_config=rb19_powertrain,
+        setup_id=rb19.stock_gear_setup_id,
+        car_id=rb19.car_id,
+        planner_reserve_fraction=rb19.grip_planner_reserve_fraction,
+        speed_planner_lookahead_m=rb19.speed_planner_lookahead_m,
+        measure_lateral=True,
+        initial_speed_mps=rb19.rolling_start_speed_mps,
+        steering_lookahead_time_s=rb19.steering_lookahead_time_s,
+    )
+    if rb19_run["termination"] != "lap_complete":
+        raise RuntimeError(
+            f"RB19 Silverstone lap ended as {rb19_run['termination']} "
+            f"at {rb19_run['progressM']:.1f}m"
+        )
+    rb19_run["straightLineTopSpeedMps"] = _straight_line_top_speed(
+        rb19.dynamic_vehicle,
+        rb19.road_load_config,
+        rb19.grip_config,
+        rb19.downforce_config,
+        rb19.double_track_config,
+        rb19_powertrain,
+    )
+    print(
+        f"RB19 estimated lap: {rb19_run['lapTimeS']:.3f}s, "
+        f"peak={rb19_run['peakSpeedMps'] * 3.6:.1f}km/h, "
+        f"modeled straight={rb19_run['straightLineTopSpeedMps'] * 3.6:.1f}km/h",
+        flush=True,
+    )
+
     fixture = {
         "schemaVersion": 1,
         "trackId": track.track_id,
@@ -1011,7 +1061,10 @@ def export(output_path: Path) -> dict[str, Any]:
         "downforceConfig": downforce_config_values,
         "doubleTrackConfig": DOUBLE_TRACK_VALUES,
         "powertrainConfig": POWERTRAIN_VALUES,
-        "vehiclePresets": {mazda.car_id: _vehicle_preset_json(mazda)},
+        "vehiclePresets": {
+            mazda.car_id: _vehicle_preset_json(mazda),
+            rb19.car_id: _vehicle_preset_json(rb19),
+        },
         "gripPlannerReserveFraction": GRIP_PLANNER_RESERVE,
         "initialState": _state_dict(benchmark_start(track, SEED)),
         "setups": {
@@ -1033,6 +1086,7 @@ def export(output_path: Path) -> dict[str, Any]:
             "powertrainBySetup": powertrain_golden,
             "mazdaByBallast": mazda_legacy_runs,
             "mazdaPerformanceByBallast": mazda_performance_runs,
+            "rb19Performance": rb19_run,
         },
     }
     output_path.parent.mkdir(parents=True, exist_ok=True)

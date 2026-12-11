@@ -1,4 +1,5 @@
-export type GearSetupId = "short" | "long";
+/** Vehicle-specific gearing preset name (for example `stock`, `race`, `short`). */
+export type GearSetupId = string;
 
 export interface PowertrainConfig {
   schemaVersion: 1;
@@ -10,7 +11,7 @@ export interface PowertrainConfig {
   driveForceRearFraction?: number;
   torqueCurve: { rpm: number; torqueNm: number }[];
   gearRatios: number[];
-  finalDriveBySetup: Record<GearSetupId, number>;
+  finalDriveBySetup: Record<string, number>;
 }
 
 export interface PowertrainState {
@@ -120,9 +121,8 @@ export function validatePowertrainConfig(value: PowertrainConfig): void {
       || (index > 0 && ratio >= value.gearRatios[index - 1]))) {
     throw new Error("Powertrain configuration contains invalid values");
   }
-  for (const setup of ["short", "long"] as const) {
-    if (!Number.isFinite(value.finalDriveBySetup?.[setup]) || value.finalDriveBySetup[setup] <= 0) {
-      throw new Error(`Powertrain configuration is missing a valid ${setup} final drive ratio`);
-    }
-  }
+  const finalDriveEntries = Object.entries(value.finalDriveBySetup ?? {});
+  if (finalDriveEntries.length === 0 || finalDriveEntries.some(([setup, ratio]) => (
+    !setup || !Number.isFinite(ratio) || ratio <= 0
+  ))) throw new Error("Powertrain configuration must contain named positive final drive ratios");
 }

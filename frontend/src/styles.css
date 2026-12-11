@@ -247,6 +247,9 @@ meter::-moz-meter-bar { background: var(--signal); }
 .vehicle-profile h2 { font-size: clamp(23px, 3vw, 38px); }
 .vehicle-kicker, .vehicle-facts dt { color: var(--muted); font: 600 10px/1.4 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
 .vehicle-profile a { color: var(--red-dark); font-size: 12px; text-underline-offset: 3px; }
+.vehicle-chooser { display: grid; gap: 5px; color: var(--muted); font: 700 10px var(--mono); text-transform: uppercase; }
+.vehicle-chooser select { width: 100%; }
+.vehicle-model-note { margin: 0 0 9px; color: var(--muted); font-size: 13px; }
 .vehicle-facts { display: flex; flex-wrap: wrap; gap: 12px clamp(18px, 5vw, 64px); margin: 14px 0; }
 .vehicle-facts dd { margin: 3px 0 0; font: 700 14px/1.3 var(--mono); }
 .mass-explainer { border-top: 1px solid var(--rule); padding-top: 9px; font-size: 13px; line-height: 1.45; }
