@@ -226,3 +226,8 @@ The named-circuit benchmark decisions below describe the original hand-drawn fix
 - **Generate wide-entry and late-apex paths inside the track boundaries.** The driver steers to the selected path and plans speed from its curvature using the same estimation window as the centreline export. Lap timing and progress still use the circuit reference.
 - **Rank driven laps and save the chosen line with the driver.** Only completed laps can win on lap time. Saved corner adjustments stay associated with their car, track, and line so they can be replayed together.
 - **Compare corner minimums and exits against the lap result.** The Silverstone RB19 reference ran 2:16.683 on the centreline, 2:15.813 with wide entry, and 2:15.025 with late apex. The replay’s Turn 11 minimum rose from 136.9 to 155.8 km/h with late apex. The Miata’s wide-entry lap ended off track.
+
+## Multi-car physics and replay
+
+- **Test shared physics on both the Miata and RB19.** Their different power, mass and aero expose assumptions that a single reference car could hide. The blueprint makes adaptive curvature, wheel grip prediction and braking the next steps.
+- **Draw the car recorded in each run.** Small top-down silhouettes retain the comparison colours and heading at every zoom. Their size is illustrative so the cars remain visible in the full-track view.

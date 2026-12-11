@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import type { Frame, Replay, Run } from "./ReplayPlayer";
 import { analyzeRacingLine, type CornerWindow, type PathSample, type Point, type RunKey } from "./racingLine";
 import { formatSpeed } from "./speed";
+import { VehicleMarker } from "./VehicleMarker";
 
 const width = 760;
 const height = 390;
@@ -213,7 +214,7 @@ export function RacingLineMap({ replay, run, frame, otherRun, otherFrame, focus,
   const marker = (sample: Frame, key: RunKey) => {
     const [x, y] = mesh.project(sample[1], sample[2]);
     return <g transform={`translate(${x} ${y}) rotate(${-sample[3] * 180 / Math.PI}) scale(${view.markerScale})`}>
-      <path className={key === "b" ? "car alternate" : "car"} d="M 10 0 L -7 -5 L -4 0 L -7 5 Z" />
+      <VehicleMarker carId={key === "b" ? otherRun?.carId : run.carId} color={key === "b" ? "#66acd6" : "#ff493e"} />
     </g>;
   };
   const pathApex = (runKey: RunKey) => {

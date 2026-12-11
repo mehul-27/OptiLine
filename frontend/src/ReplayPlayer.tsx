@@ -9,6 +9,7 @@ import type { ReplayFrame, SandboxRun } from "./sandboxSimulation";
 type Point = [number, number];
 export type Frame = ReplayFrame;
 export type Run = {
+  carId?: string;
   label: string;
   outcome: string;
   lapTime: number | null;

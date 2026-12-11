@@ -107,7 +107,9 @@ M1.1 track contract:
 
 ## 6. Vehicle model progression
 
-Start with a kinematic bicycle model for early integration and visual validation. Progress to a dynamic bicycle model with mass, yaw inertia, tyre-force approximation, steering limits, longitudinal acceleration/braking and lateral dynamics. Consider a four-wheel model only when tests and product goals justify its complexity.
+Use a shared physics engine across the vehicle catalogue. Existing browser presets include the Mazda MX-5 Miata and an estimated 2023 Red Bull RB19. Treat these as different classes with their own parameter sets and clearly labelled evidence quality. Keep each preset separate from the shared model implementation so later road cars, formula cars, and other categories can be added without cloning physics code.
+
+The model progression is a shared, configuration-driven foundation with fidelity appropriate to each vehicle. Validate any model changes against representative light road-car and high-downforce formula-car presets before applying them to the catalogue. A car preset must identify measured, sourced, estimated, and user-adjustable values. A faster lap for one preset is not proof of correctness for another.
 
 Vehicle configuration should cover relevant parameters such as:
 - Mass and yaw inertia.
@@ -117,6 +119,8 @@ Vehicle configuration should cover relevant parameters such as:
 - Braking limits.
 - Tyre/grip parameters and a documented tyre-force model.
 - Aerodynamic drag and downforce where applicable.
+- Vehicle class and drivetrain layout, including which wheels receive drive and brake forces.
+- A provenance and confidence note for each sourceable or estimated parameter.
 - Model type and configuration schema version.
 
 Do not imply that a vehicle preset is empirically accurate unless its parameters have a traceable source and validation. Label estimated/default presets as illustrative.
@@ -245,7 +249,22 @@ The RL environment must use the same simulation model as validation and optimisa
 - Compare baseline and optimised runs.
 - Acceptance: displayed values agree with backend run data and can be reproduced.
 - **Physics and setup progression, first slice:** add optional longitudinal road load to the kinematic sandbox. Model aerodynamic drag as proportional to speed squared and tyre rolling resistance on level ground. Feed forward the expected loss at the target speed so steady-speed pedal telemetry reflects the throttle used to maintain it. Keep the historical benchmark vehicle's road load disabled and calibrate the new illustrative setup separately. Verify coastdown, steady-speed throttle, and Python/browser parity. [NASA drag equation](https://www1.grc.nasa.gov/beginners-guide-to-aeronautics/drag-equation/) · [EPA coastdown road-load analysis](https://www.epa.gov/sites/default/files/2020-05/documents/sae-2020-01-1064-use-trans-data-isola-indiv-loss-coastdown-road-load-coeff.pdf)
-- **Next physics slices:** add saturating tyre forces and combined braking/cornering grip in the dynamic model, then speed-dependent downforce, aero balance, and load transfer. Compare setup changes on paired runs and validate their straight-line and cornering effects. Add gearing and a power curve before calibrating higher-speed laps against public speed and sector data.
+#### Multi-car physics roadmap
+
+Use the Miata and RB19 as the first two validation cases. Each new class brings a reference preset and a validation report. Keep driver preferences portable across classes and learn corner corrections separately for each car, circuit and line.
+
+1. **Track geometry.** Estimate curvature over adaptive distances in metres. Verify known radii on the circle and oval, then inspect tight turns and linked bends on mapped circuits.
+2. **Wheel grip prediction.** Share load transfer, combined tyre limits and driven-wheel allocation between planning and simulation. Test both low-aero and high-downforce cases.
+3. **Braking and corner speed.** Compute braking points from speed, available forces and the path ahead. Let drivers choose a safety margin and evaluate entry, minimum and exit speeds.
+4. **Line optimization.** Search entry, apex and exit positions per corner and score linked turns together. Account for vehicle width when checking clearances.
+5. **Tyres and controls.** Add nonlinear slip, wheel rotation, brake bias and actuator response. Configure front, rear or all-wheel drive and available driver aids per vehicle.
+6. **Class-specific systems.** Add suspension response and aero maps where data supports them. Enable hybrid deployment and DRS only on equipped cars. Model fuel and tyre state for longer sessions.
+
+For each change, compare reproducible skidpad, acceleration, braking and corner-exit cases for both reference cars. Check sensitivity to ballast, tyre grip and applicable setup controls. Preserve Python/browser parity for shared models. Validate against independent measurements and report uncertainty.
+
+#### Replay vehicles
+
+The map uses each run's vehicle ID to draw a top-down roadster or open-wheel car in the run colour. Generic cars cover older replays and unrecognized presets. Marker sizes prioritize visibility and do not define track limits.
 
 ### M6 — RL integration
 - **M6.1 (implemented):** headless fixed-step driving episodes using the kinematic bicycle step on validated, calibrated tracks. Episodes report signed centreline progress, detect directed crossings of the finite start/finish gate, and interpolate lap time within the simulation step. They terminate on lap completion, swept rear-axle departure from the corridor, or the step limit. The analytic circle and oval cover progress, lap completion, gate handling, and corridor departures. Progress uses nearest-centreline projection and can be ambiguous on tracks with nearby sections. Lap completion uses net gate crossings independently of that projection.
