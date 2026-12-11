@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { simulateBaselineCaps } from "../src/sandboxSimulation.ts";
 import { advancePowertrain } from "../src/sandboxPowertrain.ts";
-import { trainDriver } from "../src/driverTraining.ts";
+import { trainDriver, validateCornerMemory } from "../src/driverTraining.ts";
 
 function fixtureFor(track) {
   return JSON.parse(readFileSync(new URL(`../public/sandbox/${track}.json`, import.meta.url)));
@@ -96,7 +96,7 @@ test("aggressive RB19 brakes before the old Silverstone departure and completes 
   assert.equal(run.outcome, "lap_complete");
 });
 
-test("adaptive Driver Lab searches all three paths and the winner replays exactly", async () => {
+test("adaptive Driver Lab searches three paths and the winner replays exactly", async () => {
   const car = silverstone.vehiclePresets[formula];
   const setup = { speedCapMps: car.dynamicVehicle.maxSpeedMps, setupId: "standard", grip: car.defaultGripMu,
     downforceAreaM2: car.downforceConfig.coefficientAreaM2, gearSetupId: car.stockGearSetupId, ballastKg: 0 };
@@ -106,4 +106,24 @@ test("adaptive Driver Lab searches all three paths and the winner replays exactl
   assert.equal(result.best.lapTimeS, Math.min(...result.trials.filter(t => t.completedLap).map(t => t.lapTimeS)));
   const run = await simulate(silverstone, formula, settings, result.cornerMemory, result.best.lineStrategy);
   assert.deepEqual(run.frames, result.best.run.frames);
+});
+
+test("exploration selects a validated combination and replays its saved line and pace", async () => {
+  const id = "toyota-gr86-6mt";
+  const car = silverstone.vehiclePresets[id];
+  const setup = { speedCapMps: car.dynamicVehicle.maxSpeedMps, setupId: "standard", grip: car.defaultGripMu,
+    downforceAreaM2: car.downforceConfig.coefficientAreaM2, gearSetupId: car.stockGearSetupId, ballastKg: 0 };
+  const settings = { gripUse: car.gripPlannerReserveFraction, brakingPreviewM: car.speedPlannerLookaheadM,
+    steeringPreviewS: car.steeringLookaheadTimeS };
+  const result = await trainDriver(silverstone, id, setup, settings, [], 8, () => {}, "explore");
+  assert.equal(result.trials.length, 8);
+  const clean = result.trials.filter(t => t.completedLap);
+  assert.equal(result.best.lapTimeS, Math.min(...clean.map(t => t.lapTimeS)));
+  assert.equal(result.best.lineStrategy, "adaptive");
+  const memory = validateCornerMemory(JSON.parse(JSON.stringify(result.cornerMemory)));
+  assert.ok(new Set(memory.map(m => m.lineStyle)).size > 1);
+  const replay = await simulate(silverstone, id, settings, memory, result.best.lineStrategy);
+  assert.deepEqual(replay.frames, result.best.run.frames);
+  assert.throws(() => validateCornerMemory([{...memory[0], lineStyle: "adaptive"}]));
+  assert.throws(() => validateCornerMemory([{...memory[0], lineStyle: "unknown"}]));
 });

@@ -1,5 +1,6 @@
 import { deriveCornerWindows, simulateBaselineCaps, type SandboxFixture, type SandboxRun } from "./sandboxSimulation.ts";
-import { LINE_STRATEGIES, type LineStrategy } from "./lineStrategies.ts";
+import { firstPassages, passageTime } from "./lapDelta.ts";
+import { isLineStrategy, LINE_STRATEGIES, type LineStrategy } from "./lineStrategies.ts";
 
 export type DriverTuning = {
   /** Share of estimated tyre capacity used in the speed planner, from 0.25 to 0.8. */
@@ -20,6 +21,7 @@ export type CornerSpeedMargin = {
   speedScale: number;
   saturated?: boolean;
   paused?: boolean;
+  lineStyle?: LineStrategy;
 };
 
 export type CornerMemory = CornerSpeedMargin[];
@@ -57,7 +59,7 @@ export type DriverTrainingProgress = {
   trial: DriverTrialSummary;
 };
 
-export type DriverTrainingMode = "tune" | "learn" | "line";
+export type DriverTrainingMode = "tune" | "learn" | "line" | "explore";
 export type LineTrainingOptions = {
   strategy: LineStrategy;
   memories?: Partial<Record<LineStrategy, CornerMemory>>;
@@ -72,6 +74,7 @@ export function validateCornerMemory(memory: CornerMemory): CornerMemory {
       || !Number.isFinite(margin.centerM) || margin.centerM < 0
       || !Number.isFinite(margin.halfWidthM) || margin.halfWidthM < 15 || margin.halfWidthM > 140
       || !Number.isFinite(margin.speedScale) || margin.speedScale < 0.55 || margin.speedScale > 1.12
+      || (margin.lineStyle !== undefined && (!isLineStrategy(margin.lineStyle) || margin.lineStyle === "adaptive" || margin.lineStyle === "centreline"))
       || (margin.saturated !== undefined && typeof margin.saturated !== "boolean")
       || (margin.paused !== undefined && typeof margin.paused !== "boolean")) {
       throw new Error("Corner memory contains an invalid learned speed margin");
@@ -152,6 +155,7 @@ function updateCornerMemory(
     if (previous && previous.speedScale <= 0.55) return { memory: updated };
     const speedScale = Math.max(0.55, Number(((previous?.speedScale ?? 1) - 0.08).toFixed(2)));
     const margin: CornerSpeedMargin = {
+      ...(previous?.lineStyle && { lineStyle: previous.lineStyle }),
       cornerId: window.cornerId,
       cornerName: window.cornerName,
       centerM: window.centerM,
@@ -161,7 +165,8 @@ function updateCornerMemory(
       paused: true,
     };
     if (existing >= 0) updated[existing] = margin;
-    else updated.push(margin);
+    else if (updated.length < 80) updated.push(margin);
+    else return { memory: updated };
     return {
       memory: updated,
       event: {
@@ -188,6 +193,7 @@ function updateCornerMemory(
     const currentScale = previous?.speedScale ?? 1;
     const speedScale = Math.min(1.12, Number((currentScale + 0.03).toFixed(2)));
     const margin: CornerSpeedMargin = {
+      ...(previous?.lineStyle && { lineStyle: previous.lineStyle }),
       cornerId: window.cornerId,
       cornerName: window.cornerName,
       centerM: window.centerM,
@@ -197,13 +203,38 @@ function updateCornerMemory(
       paused: false,
     };
     if (existing >= 0) updated[existing] = margin;
-    else updated.push(margin);
+    else if (updated.length < 80) updated.push(margin);
+    else return { memory: updated };
     return {
       memory: updated,
       event: { kind: "target_increased", cornerId: window.cornerId, cornerName: window.cornerName, speedScale },
     };
   }
   return { memory: updated };
+}
+
+// Score the approach and the acceleration zone, including the setup for the
+// next bend. These splits only propose a line. A complete lap must verify it.
+function rankCornerLines(fixture: SandboxFixture, runs: DriverTrial[]) {
+  const source = fixture.baselinePath.samples;
+  const length = source.at(-1)!.s;
+  const windows = deriveCornerWindows(source.slice(0, -1), length)
+    .sort((a, b) => b.peakCurvature - a.peakCurvature).slice(0, 60)
+    .sort((a, b) => a.centerM - b.centerM);
+  const clean = runs.filter(t => t.completedLap && t.lineStrategy === t.effectiveLineStrategy
+    && t.lineStrategy !== "centreline" && t.lineStrategy !== "adaptive")
+    .map(t => ({ style: t.lineStrategy, passages: firstPassages(t.run.frames) }));
+  return windows.map((window, i) => {
+    const s = window.centerM;
+    const before = windows[i - 1]?.centerM ?? windows.at(-1)!.centerM - length;
+    const after = windows[i + 1]?.centerM ?? windows[0].centerM + length;
+    const entry = Math.max(0, s - Math.min(100, (s - before) * 0.6));
+    const exit = Math.min(length, s + Math.min(220, (after - s) * 0.8));
+    const choices = clean.map(({ style, passages }) => ({
+      style, time: passageTime(passages, exit) - passageTime(passages, entry),
+    })).sort((a, b) => a.time - b.time);
+    return { window, choices, gain: choices.length ? choices.at(-1)!.time - choices[0].time : 0 };
+  }).filter(item => item.gain > 0.01).sort((a, b) => b.gain - a.gain);
 }
 
 export async function trainDriver(
@@ -269,6 +300,73 @@ export async function trainDriver(
     };
   }
   onTrial({ completed: 1, total, trial: trials[0] });
+
+  if (mode === "explore") {
+    const runs = [baseline];
+    async function attempt(line: LineStrategy, memory: CornerMemory) {
+      const trial = await evaluate(initialSettings, memory, line);
+      const summary: DriverTrialSummary = {
+        ...summarizeTrial(trial), cornerMemory: memory, learnedCornerMemory: memory,
+      };
+      if (trial.run.outcome === "off_track") {
+        const correction = updateCornerMemory(fixture, trial, memory);
+        summary.learningEvent = correction.event;
+        summary.learnedCornerMemory = correction.memory;
+      }
+      if (isBetter(trial, best)) {
+        best = trial;
+        bestCornerMemory = memory;
+      }
+      trials.push(summary);
+      onTrial({ completed: trials.length, total, trial: summary });
+      return trial;
+    }
+
+    // Compare all fixed styles before experimenting with combinations.
+    for (const line of alternativeLines) {
+      if (trials.length >= total) break;
+      if (line !== "adaptive") runs.push(await attempt(line, validateCornerMemory(lineOptions.memories?.[line] ?? [])));
+    }
+    const ranked = rankCornerLines(fixture, runs);
+    const prior = lineOptions.strategy === "adaptive" ? cornerMemory : lineOptions.memories?.adaptive ?? [];
+    let plan = validateCornerMemory(prior);
+    for (const { window, choices } of ranked) {
+      const saved = plan.find(m => m.cornerId === window.cornerId);
+      if (saved) saved.lineStyle = choices[0].style;
+      else if (plan.length < 80) plan.push({
+        cornerId: window.cornerId, cornerName: window.cornerName, centerM: window.centerM,
+        halfWidthM: window.halfWidthM, speedScale: 1, lineStyle: choices[0].style,
+      });
+    }
+    if (trials.length < total && ranked.length) {
+      let mix = await attempt("adaptive", plan);
+      // Try the runner-up where the sector times differ most. Compare full
+      // laps to avoid retaining a faster turn that spoils a linked sequence.
+      for (const { window, choices } of ranked) {
+        if (trials.length >= total - 1 || trials.length >= Math.ceil(total * 0.75)) break;
+        const proposal = mix.run.outcome === "off_track"
+          ? updateCornerMemory(fixture, mix, plan).memory
+          : plan.map(m => m.cornerId === window.cornerId ? { ...m, lineStyle: choices[1].style } : m);
+        if (JSON.stringify(proposal) === JSON.stringify(plan)) break;
+        const candidate = await attempt("adaptive", proposal);
+        if (isBetter(candidate, mix) || !mix.completedLap) {
+          mix = candidate;
+          plan = proposal;
+        }
+      }
+    }
+    // Finish by exploring pace on the fastest verified line. Keep the exact
+    // memory that produced the winning run, never the next untested proposal.
+    let anchor = best;
+    let memory = bestCornerMemory;
+    while (trials.length < total) {
+      const change = updateCornerMemory(fixture, anchor, memory);
+      if (!change.event) break;
+      memory = change.memory;
+      anchor = await attempt(anchor.lineStrategy, memory);
+    }
+    return { baseline, best, trials, cornerMemory: bestCornerMemory };
+  }
 
   if (mode === "line") {
     for (const line of alternativeLines.slice(0, total - 1)) {

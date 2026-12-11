@@ -14,6 +14,7 @@ import type { CornerMemory, DriverTuning } from "./driverTraining.ts";
 import { adaptivePathCurvature } from "./adaptiveCurvature.ts";
 import { buildWheelSpeedProfile } from "./wheelPlanner.ts";
 import type { LineStrategy } from "./lineStrategies.ts";
+import { optimizeOffsets } from "./racingLineOptimizer.ts";
 
 export interface SandboxFixture {
   /** Legacy is retained for historical Python snapshots and controlled comparisons. */
@@ -530,49 +531,15 @@ interface RacingPath {
   samples: SandboxFixture["baselinePath"]["samples"];
 }
 
-function smoothStep(value: number): number {
-  const t = Math.max(0, Math.min(1, value));
-  return t * t * (3 - 2 * t);
-}
-
-function buildRacingLine(fixture: SandboxFixture, strategy: LineStrategy): RacingPath | undefined {
+export function buildRacingLine(
+  fixture: SandboxFixture, strategy: LineStrategy, memory: CornerMemory = [], wheelbase = 2.6,
+): RacingPath | undefined {
   const source = fixture.baselinePath.samples;
   const count = source.length - 1;
-  if (count < 4 || (strategy !== "wide-entry" && strategy !== "late-apex")) return undefined;
-  const trackLength = source[count].s;
-  if (!(trackLength > 0)) return undefined;
-  const offsets = Array<number>(count).fill(0);
-  const windows = deriveCornerWindows(source.slice(0, count), trackLength);
-  for (const corner of windows) {
-    const cornerSample = source.slice(0, count).reduce((best, sample) =>
-      Math.abs(sample.s - corner.centerM) < Math.abs(best.s - corner.centerM) ? sample : best, source[0]);
-    const turnSign = Math.sign(cornerSample.curvature);
-    if (!turnSign) continue;
-    const half = Math.min(corner.halfWidthM, 0.18 * trackLength);
-    const apexS = corner.centerM + (strategy === "late-apex" ? Math.min(9, half * 0.25) : 0);
-    for (let index = 0; index < count; index += 1) {
-      let delta = source[index].s - apexS;
-      delta = ((delta + trackLength / 2) % trackLength + trackLength) % trackLength - trackLength / 2;
-      const normalized = delta / half;
-      const distance = Math.abs(normalized);
-      if (distance > 1.35) continue;
-      const outside = strategy === "wide-entry" ? 4.2 : 3.2;
-      const inside = strategy === "wide-entry" ? 4.2 : 4.5;
-      const edgeValue = -outside;
-      let profile: number;
-      if (normalized <= 0) {
-        const fraction = smoothStep((normalized + 1) / 1);
-        profile = edgeValue + (inside - edgeValue) * fraction;
-      } else {
-        const fraction = smoothStep(normalized);
-        profile = inside + (edgeValue - inside) * fraction;
-      }
-      if (distance > 1) profile *= 1 - smoothStep((distance - 1) / 0.35);
-      // Overlapping corner windows choose the strongest requested displacement.
-      const offset = turnSign * profile;
-      if (Math.abs(offset) > Math.abs(offsets[index])) offsets[index] = offset;
-    }
-  }
+  if (count < 4 || strategy === "centreline" || !(source[count].s > 0)) return undefined;
+  const [left, right] = fixture.track.gate.line;
+  const halfWidth = fixture.track.halfWidthM ?? Math.hypot(left[0] - right[0], left[1] - right[1]) / 2;
+  const offsets = optimizeOffsets(source, strategy, memory, halfWidth, Math.max(0, wheelbase - 2.6) * 0.8);
 
   const points: Point[] = [];
   for (let index = 0; index < count; index += 1) {
@@ -627,9 +594,9 @@ function buildRacingLine(fixture: SandboxFixture, strategy: LineStrategy): Racin
     cumulative.push(cumulative[index] + Math.hypot(b[0] - a[0], b[1] - a[1]));
   }
   const length = cumulative[count];
-  const curvatureStencil = Math.max(1, Math.floor(count / 64));
+  const curvatureStencil = Math.max(1, Math.min(Math.floor(count / 64), Math.round(80 * count / length)));
   const samples = points.map((point, index) => {
-    // Match Python's centerline curvature stencil (about 1/64 of the lap).
+    // Bound the legacy stencil on long laps to avoid averaging over linked bends.
     // A local vertex stencil magnifies polygon-offset noise into false speed limits.
     const before = points[(index - curvatureStencil + count) % count];
     const after = points[(index + curvatureStencil) % count];
@@ -683,7 +650,8 @@ async function simulateRun(
   }
   const trackLength = cumulative[cumulative.length - 1];
   const pathSamples = fixture.baselinePath.samples;
-  const racingPath = lineStrategy === "centreline" ? undefined : buildRacingLine(fixture, lineStrategy);
+  const racingPath = lineStrategy === "centreline" ? undefined : buildRacingLine(fixture, lineStrategy, cornerMemory,
+    carPreset ? wheelbaseM(carPreset.dynamicVehicle) : undefined);
   const effectiveLineStrategy: LineStrategy = racingPath ? lineStrategy : "centreline";
   // A geometrically valid candidate is used for steering and curvature planning;
   // progress, finish crossings, and incident distances remain on the track reference.

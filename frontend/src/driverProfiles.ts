@@ -80,7 +80,7 @@ export function loadDriverRoster(): DriverRoster {
   } catch {
     // Local storage is optional for running the simulator.
   }
-  if (!profiles.length) profiles.push({ id: "my-driver", name: "My driver", tuning: null, memories: {} });
+  if (!profiles.length) profiles.push({ id: "my-driver", name: "My driver", tuning: null, lineStrategy: "smooth-arc", memories: {} });
   return { profiles, selectedId: profiles[0].id };
 }
 

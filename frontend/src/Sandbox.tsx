@@ -250,7 +250,7 @@ export function Sandbox() {
   }
 
   function createDriver(name: string) {
-    const profile = { id: crypto.randomUUID(), name, tuning: null, memories: {} };
+    const profile: DriverProfile = { id: crypto.randomUUID(), name, tuning: null, lineStrategy: "smooth-arc", memories: {} };
     setRoster((current) => ({ profiles: [...current.profiles, profile], selectedId: profile.id }));
     clearTraining();
     setResult(null);
