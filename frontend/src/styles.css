@@ -114,6 +114,8 @@ h2 { font: 800 clamp(22px, 2.4vw, 31px)/1.12 var(--display); letter-spacing: -.0
 .line-map .course { fill: #585651; stroke: #d1c7b5; stroke-width: 1.4; vector-effect: non-scaling-stroke; }
 .line-full { fill: none; stroke: #ff6457; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 .line-full.alternate { stroke: #83c5ed; stroke-width: 1.7; stroke-dasharray: 4 2.5; }
+.line-map-overview .course { stroke-width: 1; }
+.line-map-overview .line-full { stroke-width: 1.5; }
 .line-map .course, .line-full, .line-apex, .line-endpoint, .line-gate, .vehicle-markers, .map-legend { pointer-events: none; }
 .line-turn-zone { fill: transparent; pointer-events: fill; cursor: pointer; }
 .line-turn-zone:hover, .line-turn-zone:focus-visible { fill: #f1dfb75c; }

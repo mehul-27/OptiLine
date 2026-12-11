@@ -6,6 +6,7 @@ import { formatSpeed } from "./speed";
 const width = 760;
 const height = 390;
 const followWidthM = 270;
+const fullTrackSelection = "full-track";
 
 function svgPath(points: readonly Point[]) {
   return points.map(([x, y], index) => `${index ? "L" : "M"}${x.toFixed(2)} ${y.toFixed(2)}`).join(" ");
@@ -109,6 +110,7 @@ export function RacingLineMap({ replay, run, frame, otherRun, otherFrame, focus,
   const [selection, setSelection] = useState("");
   const [hoveredTurn, setHoveredTurn] = useState<number | null>(null);
   const analysis = useMemo(() => analyzeRacingLine(replay, { a: run, b: otherRun }), [replay, run, otherRun]);
+  const fullTrack = selection === fullTrackSelection;
   const corner = analysis.corners.find((value) => String(value.index) === selection);
   const activeRun = focus === "b" && otherRun ? otherRun : run;
   const activeFrame = focus === "b" && otherFrame ? otherFrame : frame;
@@ -145,7 +147,10 @@ export function RacingLineMap({ replay, run, frame, otherRun, otherFrame, focus,
   const followDistance = Math.max(8, Math.min(32, activeFrame[4] * 0.7));
   const [cameraX, cameraY] = mesh.project(activeFrame[1] + followDistance * Math.cos(activeFrame[3]),
     activeFrame[2] + followDistance * Math.sin(activeFrame[3]));
-  const view = corner ? turnViewport(corner, mesh.project) : camera(cameraX, cameraY, followWidthM * mesh.scale);
+  const view = corner ? turnViewport(corner, mesh.project)
+    : fullTrack ? camera(width / 2, height / 2, width) : camera(cameraX, cameraY, followWidthM * mesh.scale);
+  const viewLabel = corner ? `${corner.label} driven line and apex markers`
+    : fullTrack ? `${replay.name} full track and driven line` : `${replay.name} lap close-up following the car`;
   const visibleZones = mesh.zones.filter(({ left, top, right, bottom }) =>
     right >= view.left && left <= view.right && bottom >= view.top && top <= view.bottom);
   const caption = visibleZones.find(({ turn }) => turn.index === hoveredTurn)?.turn ?? displayedTurn;
@@ -182,15 +187,16 @@ export function RacingLineMap({ replay, run, frame, otherRun, otherFrame, focus,
       <div className="line-controls">
         <span>Driven line</span>
         {otherRun && <label className="line-sync"><input type="checkbox" checked={matchDistance} onChange={(event) => onMatchDistance(event.target.checked)} /> Match distance</label>}
-        {analysis.corners.length > 0 && <label>View
+        <label>View
           <select value={selection} onChange={(event) => selectCorner(event.target.value)}>
             <option value="">Follow lap</option>
+            <option value={fullTrackSelection}>Full track</option>
             {analysis.corners.map(({ index, label, direction }) => <option key={index} value={String(index)}>{label} · {direction}</option>)}
           </select>
-        </label>}
+        </label>
       </div>
-      <div className="map line-map">
-        <svg viewBox={view.viewBox} role="group" aria-label={corner ? `${corner.label} driven line and apex markers` : `${replay.name} lap close-up following the car`}>
+      <div className={`map line-map${fullTrack ? " line-map-overview" : ""}`}>
+        <svg viewBox={view.viewBox} role="group" aria-label={viewLabel}>
           <path d={mesh.course} className="course" fillRule="evenodd" />
           {visibleZones.map(({ turn, path }) => (
             <path key={turn.index} className="line-turn-zone" d={path} fillRule="evenodd" role="button" tabIndex={0}
