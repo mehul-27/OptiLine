@@ -20,6 +20,10 @@ MAZDA_SPEC_SOURCE_URL = (
     "https://filecache.mediaroom.com/mr5mr_mazdausa2/223524/download/"
     "2024%20MX-5%20Spec%20Deck.pdf#page=10"
 )
+MAZDA_TOP_SPEED_SOURCE_URL = (
+    "https://media-assets.mazda.eu/raw/upload/mazdauk/globalassets/uk/pdfs/fy159/"
+    "p2/4.09.24/mx-5/mx-5-price-and-spec-sept-2024.pdf#page=19"
+)
 
 
 class NamedVehiclePreset(BaseModel):
@@ -49,10 +53,25 @@ class NamedVehiclePreset(BaseModel):
     )
     peak_power_kw: float = Field(alias="peakPowerKw", gt=0.0, allow_inf_nan=False)
     default_grip_mu: float = Field(alias="defaultGripMu", gt=0.0, allow_inf_nan=False)
+    reference_top_speed_mps: float = Field(
+        alias="referenceTopSpeedMps",
+        gt=0.0,
+        allow_inf_nan=False,
+    )
+    reference_top_speed_source_url: str = Field(
+        alias="referenceTopSpeedSourceUrl",
+        min_length=1,
+    )
     grip_planner_reserve_fraction: float = Field(
         alias="gripPlannerReserveFraction",
         gt=0.0,
         le=1.0,
+        allow_inf_nan=False,
+    )
+    speed_planner_lookahead_m: float = Field(
+        alias="speedPlannerLookaheadM",
+        ge=0.0,
+        le=500.0,
         allow_inf_nan=False,
     )
     stock_gear_setup_id: str = Field(alias="stockGearSetupId", min_length=1)
@@ -114,6 +133,7 @@ MAZDA_MX5_2024_SPORT = NamedVehiclePreset.model_validate(
             "rearTrackIn": 59.17,
             "tireSize": "P195/50R16",
             "driveLayout": "front-engine rear-wheel drive",
+            "ukRoadsterReferenceTopSpeedMph": 136.0,
         },
         "estimatedAssumptions": {
             "yawInertiaKgM2": 1200.0,
@@ -122,9 +142,18 @@ MAZDA_MX5_2024_SPORT = NamedVehiclePreset.model_validate(
             "centerOfGravityHeightM": 0.45,
             "frontRollDistribution": 0.55,
             "drivelineEfficiency": 0.90,
-            "aeroDragCoefficient": 0.34,
-            "frontalAreaM2": 1.82,
+            "aeroDragCoefficient": 0.41,
+            "frontalAreaM2": 2.0,
             "rollingResistanceCoefficient": 0.012,
+            "topSpeedCalibration": (
+                "Drag coefficient times frontal area is calibrated so the modeled "
+                "stock gearbox approaches the published 136 mph roadster top speed."
+            ),
+            "corneringGripCalibration": (
+                "Estimated mu 0.90 is informed by a comparable 2024 MX-5 Club soft-top "
+                "0.92 g skidpad result. Skidpad acceleration is not a direct tyre "
+                "friction measurement and Sport tyres may differ."
+            ),
             "torqueCurveInterpolation": (
                 "Linear segments; 151 lb-ft at 4000 rpm is a published anchor, "
                 "184.13 Nm at 7000 rpm is derived from published 181 hp, "
@@ -147,14 +176,14 @@ MAZDA_MX5_2024_SPORT = NamedVehiclePreset.model_validate(
             "rear_cornering_stiffness_n_per_rad": 80000.0,
             "max_steering_angle_rad": 0.55,
             "max_acceleration_mps2": 8.0,
-            "max_braking_mps2": 6.0,
-            "max_speed_mps": 32.0,
+            "max_braking_mps2": 10.5,
+            "max_speed_mps": 65.0,
             "low_speed_transition_start_mps": 2.0,
             "low_speed_transition_end_mps": 4.0,
         },
         "gripConfig": {
             "schemaVersion": 1,
-            "mu": 0.70,
+            "mu": 0.90,
             "gravityMps2": 9.80665,
             "frontStaticLoadFraction": 0.52,
             "centerOfGravityHeightM": 0.45,
@@ -197,14 +226,17 @@ MAZDA_MX5_2024_SPORT = NamedVehiclePreset.model_validate(
             "massKg": 2368.0 * 0.45359237,
             "gravityMps2": 9.80665,
             "airDensityKgM3": 1.225,
-            "dragCoefficient": 0.34,
-            "frontalAreaM2": 1.82,
+            "dragCoefficient": 0.41,
+            "frontalAreaM2": 2.0,
             "rollingResistanceCoefficient": 0.012,
         },
         "driveForceRearFraction": 1.0,
         "peakPowerKw": 181.0 * 0.745699872,
-        "defaultGripMu": 0.70,
-        "gripPlannerReserveFraction": 0.35,
+        "defaultGripMu": 0.90,
+        "referenceTopSpeedMps": 136.0 * 0.44704,
+        "referenceTopSpeedSourceUrl": MAZDA_TOP_SPEED_SOURCE_URL,
+        "gripPlannerReserveFraction": 0.40,
+        "speedPlannerLookaheadM": 80.0,
         "stockGearSetupId": "long",
     },
 )

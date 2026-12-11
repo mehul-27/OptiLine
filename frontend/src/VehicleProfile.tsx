@@ -3,7 +3,9 @@ export type VehicleProfileData = {
   name: string;
   peakPowerKw: number;
   sourceUrl?: string;
-  dynamicVehicle: { massKg: number };
+  referenceTopSpeedMps?: number;
+  referenceTopSpeedSourceUrl?: string;
+  dynamicVehicle: { massKg: number; maxSpeedMps: number };
   gripConfig: { frontStaticLoadFraction: number };
 };
 
@@ -24,6 +26,9 @@ export function VehicleProfile({ car }: { car: VehicleProfileData }) {
         <div><dt>Curb mass</dt><dd>{mass.toLocaleString("en-US")}&nbsp;kg</dd></div>
         <div><dt>Peak engine power</dt><dd>{Math.round(car.peakPowerKw)}&nbsp;kW</dd></div>
         <div><dt>Static weight split</dt><dd>{frontPercent}% front · {100 - frontPercent}% rear</dd></div>
+        {car.referenceTopSpeedMps !== undefined && <div><dt>2.0 roadster top speed reference</dt>
+          <dd>{Math.round(car.referenceTopSpeedMps * 3.6)}&nbsp;km/h{car.referenceTopSpeedSourceUrl && <> · <a href={car.referenceTopSpeedSourceUrl} target="_blank" rel="noreferrer">Mazda UK ↗</a></>}</dd>
+        </div>}
       </dl>
       <details className="mass-explainer">
         <summary>How mass affects a lap</summary>

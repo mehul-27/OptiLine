@@ -203,7 +203,10 @@ def _vehicle_preset_json(preset: NamedVehiclePreset) -> dict[str, Any]:
         "driveForceRearFraction": preset.drive_force_rear_fraction,
         "peakPowerKw": preset.peak_power_kw,
         "defaultGripMu": preset.default_grip_mu,
+        "referenceTopSpeedMps": preset.reference_top_speed_mps,
+        "referenceTopSpeedSourceUrl": preset.reference_top_speed_source_url,
         "gripPlannerReserveFraction": preset.grip_planner_reserve_fraction,
+        "speedPlannerLookaheadM": preset.speed_planner_lookahead_m,
         "stockGearSetupId": preset.stock_gear_setup_id,
     }
 
@@ -363,6 +366,8 @@ def _dynamic_grip_rollout(
     car_id: str | None = None,
     ballast_kg: float | None = None,
     planner_reserve_fraction: float = GRIP_PLANNER_RESERVE,
+    speed_planner_lookahead_m: float = 20.0,
+    measure_lateral: bool = False,
 ) -> dict[str, Any]:
     sim = DynamicSimulationConfig(dt_s=DT_S, integration_method="rk4")
     kinematic_vehicle = VehicleConfig(
@@ -398,6 +403,7 @@ def _dynamic_grip_rollout(
         tyre_grip,
         road_load=road_load,
         reserve_fraction=planner_reserve_fraction,
+        speed_lookahead_m=speed_planner_lookahead_m,
         downforce=downforce,
     )
     powertrain_state = PowertrainState() if powertrain_config is not None else None
@@ -477,6 +483,8 @@ def _dynamic_grip_rollout(
     peak_transfer_n = 0.0
     first_braking_limit_step: int | None = None
     time_to_80_kph_s: float | None = None
+    peak_speed_mps = state.v_x_mps
+    lateral_accelerations_mps2: list[float] = []
     shift_events: list[dict[str, Any]] = []
     action = VehicleControl(0.0, 0.0)
     terminated = False
@@ -580,6 +588,15 @@ def _dynamic_grip_rollout(
             ),
         )
         steps += 1
+        peak_speed_mps = max(peak_speed_mps, state.v_x_mps)
+        if measure_lateral:
+            lateral_accelerations_mps2.append(abs(
+                (state.v_y_mps - state_before.v_y_mps) / DT_S
+                + state.v_x_mps * state.yaw_rate_radps
+                + vehicle.rear_axle_distance_m
+                * (state.yaw_rate_radps - state_before.yaw_rate_radps)
+                / DT_S,
+            ))
         target_80_kph_mps = 80.0 / 3.6
         if time_to_80_kph_s is None and state_before.v_x_mps < target_80_kph_mps <= state.v_x_mps:
             fraction = (target_80_kph_mps - state_before.v_x_mps) / (
@@ -646,6 +663,21 @@ def _dynamic_grip_rollout(
         "downforceCoefficientAreaM2": downforce.coefficient_area_m2 if downforce else None,
         "doubleTrack": double_track is not None,
         "timeTo80KphS": time_to_80_kph_s,
+        "peakSpeedMps": peak_speed_mps,
+        **(
+            {
+                "peakOneSecondCgLateralAccelMps2": (
+                    max(
+                        sum(lateral_accelerations_mps2[index : index + 10]) / 10
+                        for index in range(len(lateral_accelerations_mps2) - 9)
+                    )
+                    if len(lateral_accelerations_mps2) >= 10
+                    else 0.0
+                ),
+            }
+            if measure_lateral
+            else {}
+        ),
         "gearShifts": shift_events,
         "gearShiftCount": len(shift_events),
         "termination": geometry_step.termination or "time_limit",
@@ -667,6 +699,43 @@ def _dynamic_grip_rollout(
     if ballast_kg is not None:
         result["ballastKg"] = ballast_kg
     return result
+
+
+def _straight_line_top_speed(
+    vehicle: DynamicVehicleConfig,
+    road_load: RoadLoadConfig,
+    tyre_grip: TyreGripConfig,
+    downforce: DownforceConfig,
+    double_track: DoubleTrackConfig,
+    powertrain: PowertrainConfig,
+) -> float:
+    """Simulate full-throttle straight acceleration until road load balances drive."""
+    sim = DynamicSimulationConfig(dt_s=DT_S, integration_method="rk4")
+    state = DynamicVehicleState(
+        x_m=0.0,
+        y_m=0.0,
+        heading_rad=0.0,
+        v_x_mps=1.0,
+        v_y_mps=0.0,
+        yaw_rate_radps=0.0,
+    )
+    gearbox = PowertrainState()
+    for _ in range(round(180 / DT_S)):
+        state, gearbox, _sample = step_dynamic_bicycle_powertrain(
+            state,
+            VehicleControl(0.0, vehicle.max_acceleration_mps2),
+            vehicle,
+            sim,
+            gearbox,
+            powertrain,
+            tyre_grip=tyre_grip,
+            downforce=downforce,
+            double_track=double_track,
+            road_load=road_load,
+        )
+    if state.v_x_mps >= vehicle.max_speed_mps - 0.01:
+        raise RuntimeError("straight-line simulation reached the numerical speed guard")
+    return state.v_x_mps
 
 
 def export(output_path: Path) -> dict[str, Any]:
@@ -814,15 +883,41 @@ def export(output_path: Path) -> dict[str, Any]:
         )
 
     mazda = MAZDA_MX5_2024_SPORT
-    mazda_grip = mazda.grip_config
     mazda_powertrain = mazda.powertrain_for_setup(mazda.stock_gear_setup_id)
-    mazda_runs: dict[str, Any] = {}
+    legacy_mazda_vehicle = mazda.dynamic_vehicle.model_copy(
+        update={"max_speed_mps": 32.0, "max_braking_mps2": 6.0},
+    )
+    legacy_mazda_grip = mazda.grip_config.model_copy(update={"mu": 0.70})
+    legacy_mazda_road_load = mazda.road_load_config.model_copy(
+        update={"drag_coefficient": 0.34, "frontal_area_m2": 1.82},
+    )
+    mazda_legacy_runs: dict[str, Any] = {}
+    mazda_performance_runs: dict[str, Any] = {}
     for ballast_kg, run_id in ((0.0, "stock"), (75.0, "ballast_75kg")):
-        mazda_vehicle = add_center_ballast(mazda.dynamic_vehicle, ballast_kg)
-        run = _dynamic_grip_rollout(
+        old_vehicle = add_center_ballast(legacy_mazda_vehicle, ballast_kg)
+        legacy_run = _dynamic_grip_rollout(
             track,
-            mazda_vehicle,
-            mazda_grip,
+            old_vehicle,
+            legacy_mazda_grip,
+            legacy_mazda_road_load,
+            mazda.downforce_config,
+            mazda.double_track_config,
+            powertrain_config=mazda_powertrain,
+            setup_id=mazda.stock_gear_setup_id,
+            car_id=mazda.car_id,
+            ballast_kg=ballast_kg,
+            planner_reserve_fraction=0.35,
+        )
+        if legacy_run["termination"] != "lap_complete":
+            raise RuntimeError(
+                f"Mazda 32 m/s benchmark {run_id} ended as {legacy_run['termination']}"
+            )
+        mazda_legacy_runs[run_id] = legacy_run
+        performance_vehicle = add_center_ballast(mazda.dynamic_vehicle, ballast_kg)
+        performance_run = _dynamic_grip_rollout(
+            track,
+            performance_vehicle,
+            mazda.grip_config,
             mazda.road_load_config,
             mazda.downforce_config,
             mazda.double_track_config,
@@ -831,26 +926,46 @@ def export(output_path: Path) -> dict[str, Any]:
             car_id=mazda.car_id,
             ballast_kg=ballast_kg,
             planner_reserve_fraction=mazda.grip_planner_reserve_fraction,
+            speed_planner_lookahead_m=mazda.speed_planner_lookahead_m,
+            measure_lateral=True,
         )
-        if run["termination"] != "lap_complete":
+        if performance_run["termination"] != "lap_complete":
             raise RuntimeError(
-                f"Mazda {run_id} run ended as {run['termination']} "
-                f"at progress {run['progressM']:.1f}m"
+                f"Mazda full-performance {run_id} ended as "
+                f"{performance_run['termination']} at {performance_run['progressM']:.1f}m"
             )
-        mazda_runs[run_id] = run
+        performance_run["straightLineTopSpeedMps"] = _straight_line_top_speed(
+            performance_vehicle,
+            mazda.road_load_config.model_copy(
+                update={"mass_kg": performance_vehicle.mass_kg},
+            ),
+            mazda.grip_config,
+            mazda.downforce_config,
+            mazda.double_track_config,
+            mazda_powertrain,
+        )
+        mazda_performance_runs[run_id] = performance_run
         print(
-            f"Mazda {run_id}: {run['termination']} in {run['lapTimeS']:.3f}s, "
-            f"progress={run['progressM']:.1f}m, t80={run['timeTo80KphS']}, "
-            f"shifts={run['gearShiftCount']}",
+            f"Mazda performance {run_id}: {performance_run['termination']} "
+            f"in {performance_run['lapTimeS']:.3f}s, "
+            f"peak={performance_run['peakSpeedMps'] * 3.6:.1f}km/h, "
+            f"straight={performance_run['straightLineTopSpeedMps'] * 3.6:.1f}km/h, "
+            f"t80={performance_run['timeTo80KphS']:.3f}s, "
+            f"shifts={performance_run['gearShiftCount']}",
             flush=True,
         )
     if (
-        mazda_runs["stock"]["snapshots"][0]["state"]
-        != mazda_runs["ballast_75kg"]["snapshots"][0]["state"]
+        mazda_performance_runs["stock"]["snapshots"][0]["state"]
+        != mazda_performance_runs["ballast_75kg"]["snapshots"][0]["state"]
     ):
         raise RuntimeError("Mazda ballast runs must share an identical initial state")
-    if any(run["termination"] != "lap_complete" for run in mazda_runs.values()):
-        raise RuntimeError("Mazda stock and ballast benchmark runs must both complete")
+    if any(run["termination"] != "lap_complete" for run in mazda_performance_runs.values()):
+        raise RuntimeError("Mazda stock and ballast performance laps must both complete")
+    if any(
+        abs(run["straightLineTopSpeedMps"] - mazda.reference_top_speed_mps) > 1.0
+        for run in mazda_performance_runs.values()
+    ):
+        raise RuntimeError("Mazda straight-line speed is outside the reference tolerance")
 
     fixture = {
         "schemaVersion": 1,
@@ -914,7 +1029,8 @@ def export(output_path: Path) -> dict[str, Any]:
             "dynamicGripBySetup": dynamic_grip_setup_golden,
             "doubleTrackBySetup": double_track_grip_golden,
             "powertrainBySetup": powertrain_golden,
-            "mazdaByBallast": mazda_runs,
+            "mazdaByBallast": mazda_legacy_runs,
+            "mazdaPerformanceByBallast": mazda_performance_runs,
         },
     }
     output_path.parent.mkdir(parents=True, exist_ok=True)

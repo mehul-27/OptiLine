@@ -17,6 +17,7 @@ export type Run = {
   outcome: string;
   lapTime: number | null;
   speedCapMps: number;
+  manualSpeedLimit?: boolean;
   setupLabel?: string;
   frames: Frame[];
 };
@@ -135,9 +136,12 @@ function Circuit({ replay, run, frame, otherRun, otherFrame, focus, lapDelta }: 
 }
 
 function SpeedTrace({ run, time, duration }: { run: Run; time: number; duration: number }) {
+  const showCap = run.manualSpeedLimit !== false;
+  const peakSpeed = useMemo(() => Math.max(...run.frames.map((frame) => frame[4])), [run]);
+  const scaleMax = showCap ? run.speedCapMps : Math.max(1, peakSpeed);
   const trace = useMemo(() => run.frames.map(([t, , , , speed]) => (
-    `${(6 + 336 * t / duration).toFixed(2)},${(64 - 52 * speed / run.speedCapMps).toFixed(2)}`
-  )).join(" "), [run, duration]);
+    `${(6 + 336 * t / duration).toFixed(2)},${(64 - 52 * speed / scaleMax).toFixed(2)}`
+  )).join(" "), [run, duration, scaleMax]);
   const shifts = useMemo(() => run.frames.flatMap((frame, index) => {
     const previous = run.frames[index - 1];
     if (!previous || frame[20] === undefined || frame[20] === previous[20]) return [];
@@ -146,9 +150,9 @@ function SpeedTrace({ run, time, duration }: { run: Run; time: number; duration:
   const cursor = 6 + 336 * time / duration;
   return (
     <div className="speed-trace">
-      <div className="telemetry-title">{shifts.length ? "Speed & shifts" : "Speed trace"} <span>Cap {formatSpeed(run.speedCapMps)}</span></div>
-      <svg viewBox="0 0 348 70" role="img" aria-label={shifts.length ? "Vehicle speed with gear changes and replay cursor" : "Vehicle speed across the lap with speed cap and replay cursor"}>
-        <line x1="6" x2="342" y1="12" y2="12" className="speed-cap-line" />
+      <div className="telemetry-title">{shifts.length ? "Speed & shifts" : "Speed trace"} <span>{showCap ? `Limit ${formatSpeed(run.speedCapMps)}` : `Peak ${formatSpeed(peakSpeed)}`}</span></div>
+      <svg viewBox="0 0 348 70" role="img" aria-label={shifts.length ? "Vehicle speed with gear changes and replay cursor" : "Vehicle speed across the lap with replay cursor"}>
+        {showCap && <line x1="6" x2="342" y1="12" y2="12" className="speed-cap-line" />}
         <line x1="6" x2="342" y1="64" y2="64" className="trace-grid" />
         <polyline points={trace} className="trace-speed" vectorEffect="non-scaling-stroke" />
         {shifts.map((shift) => {
@@ -266,8 +270,9 @@ export function ReplayPlayer({ replay, run, comparison, compact = false }: {
   const finished = time >= activeRun.frames.at(-1)![0];
   const outcome = activeRun.outcome === "lap_complete" ? "Lap complete" : activeRun.outcome === "off_track" ? "Off track" : "Time limit";
   const distance = Math.max(0, frame[7]) / 1000;
-  const coastingAtCap = !finished && frame[4] >= activeRun.speedCapMps - 0.005 && frame[5] === 0 && frame[6] === 0;
-  const holdingCap = !finished && activeRun.setupLabel && frame[4] >= activeRun.speedCapMps - 0.005 && frame[5] > 0;
+  const atCap = !finished && activeRun.manualSpeedLimit !== false && frame[4] >= activeRun.speedCapMps - 0.005;
+  const coastingAtCap = atCap && frame[5] === 0 && frame[6] === 0;
+  const holdingCap = atCap && activeRun.setupLabel && frame[5] > 0;
   const playingLabel = playing ? "Pause" : "Play";
   return (
     <section className="workbench" aria-label="Replay player">

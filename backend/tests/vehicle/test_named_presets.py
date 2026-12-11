@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from optiline.core.simulation.dynamic import wheel_tyre_utilization
+from optiline.core.track.io import load_track
 from optiline.core.vehicle.dynamic_state import DynamicVehicleState
 from optiline.core.vehicle.presets import (
     MAZDA_MX5_2024_SPORT,
@@ -13,6 +14,7 @@ from optiline.core.vehicle.presets import (
     add_center_ballast,
 )
 from optiline.core.vehicle.state import VehicleControl
+from scripts.export_browser_sandbox import TRACK_PATH, _dynamic_grip_rollout
 
 
 def test_mazda_preset_has_published_anchors_and_explicit_estimates() -> None:
@@ -32,7 +34,15 @@ def test_mazda_preset_has_published_anchors_and_explicit_estimates() -> None:
     ]
     assert preset.source_url.endswith("2024%20MX-5%20Spec%20Deck.pdf#page=10")
     assert preset.dynamic_vehicle.max_acceleration_mps2 == 8.0
-    assert preset.grip_planner_reserve_fraction == 0.35
+    assert preset.dynamic_vehicle.max_braking_mps2 == 10.5
+    assert preset.dynamic_vehicle.max_speed_mps == 65.0
+    assert preset.default_grip_mu == 0.90
+    assert preset.grip_planner_reserve_fraction == 0.40
+    assert preset.speed_planner_lookahead_m == 80.0
+    assert preset.reference_top_speed_mps == pytest.approx(60.79744)
+    assert preset.reference_top_speed_source_url.endswith(
+        "mx-5-price-and-spec-sept-2024.pdf#page=19",
+    )
     assert preset.powertrain_for_setup("long").final_drive_ratio == 2.866
     assert preset.powertrain_for_setup("long").drive_force_rear_fraction == 1.0
 
@@ -109,7 +119,13 @@ def test_silverstone_fixture_contains_completed_paired_mazda_goldens() -> None:
 
     assert preset["sourceUrl"] == MAZDA_MX5_2024_SPORT.source_url
     assert preset["driveForceRearFraction"] == 1.0
-    assert preset["gripPlannerReserveFraction"] == 0.35
+    assert preset["gripPlannerReserveFraction"] == 0.40
+    assert preset["speedPlannerLookaheadM"] == 80.0
+    assert preset["referenceTopSpeedMps"] == pytest.approx(60.79744)
+    assert (
+        preset["referenceTopSpeedSourceUrl"]
+        == MAZDA_MX5_2024_SPORT.reference_top_speed_source_url
+    )
     assert preset["stockGearSetupId"] == "long"
     assert stock["termination"] == ballast["termination"] == "lap_complete"
     assert stock["carId"] == ballast["carId"] == MAZDA_MX5_2024_SPORT_ID
@@ -125,3 +141,49 @@ def test_silverstone_fixture_contains_completed_paired_mazda_goldens() -> None:
     assert stock["snapshots"][0]["state"] == ballast["snapshots"][0]["state"]
     assert stock["lapTimeS"] == pytest.approx(298.3823116219, abs=1e-6)
     assert ballast["lapTimeS"] == pytest.approx(298.5035136243, abs=1e-6)
+
+    performance = fixture["golden"]["mazdaPerformanceByBallast"]
+    for performance_run in performance.values():
+        assert performance_run["termination"] == "lap_complete"
+        assert performance_run["peakSpeedMps"] > 32.0
+        assert performance_run["straightLineTopSpeedMps"] == pytest.approx(60.98, abs=0.2)
+        assert performance_run["peakOneSecondCgLateralAccelMps2"] > 0.0
+        assert performance_run["peakOneSecondCgLateralAccelMps2"] < 0.90 * 9.80665
+    assert performance["stock"]["lapTimeS"] == pytest.approx(261.518, abs=0.01)
+
+
+def test_python_miata_performance_matches_exported_lap_and_speed_references() -> None:
+    fixture = json.loads(
+        (Path(__file__).resolve().parents[3] / "frontend/public/sandbox/silverstone.json")
+        .read_text(encoding="utf-8"),
+    )
+    preset = MAZDA_MX5_2024_SPORT
+    track = load_track(TRACK_PATH)
+    powertrain = preset.powertrain_for_setup(preset.stock_gear_setup_id)
+    golden = fixture["golden"]["mazdaPerformanceByBallast"]
+
+    for ballast_kg, run_id in ((0.0, "stock"), (75.0, "ballast_75kg")):
+        vehicle = add_center_ballast(preset.dynamic_vehicle, ballast_kg)
+        actual = _dynamic_grip_rollout(
+            track,
+            vehicle,
+            preset.grip_config,
+            preset.road_load_config,
+            preset.downforce_config,
+            preset.double_track_config,
+            powertrain_config=powertrain,
+            setup_id=preset.stock_gear_setup_id,
+            car_id=preset.car_id,
+            ballast_kg=ballast_kg,
+            planner_reserve_fraction=preset.grip_planner_reserve_fraction,
+            speed_planner_lookahead_m=preset.speed_planner_lookahead_m,
+            measure_lateral=True,
+        )
+        expected = golden[run_id]
+        assert actual["termination"] == expected["termination"] == "lap_complete"
+        assert actual["lapTimeS"] == pytest.approx(expected["lapTimeS"], abs=1e-6)
+        assert actual["peakSpeedMps"] == pytest.approx(expected["peakSpeedMps"], abs=1e-6)
+        assert actual["peakOneSecondCgLateralAccelMps2"] == pytest.approx(
+            expected["peakOneSecondCgLateralAccelMps2"],
+            abs=1e-6,
+        )

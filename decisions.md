@@ -165,3 +165,10 @@ The named-circuit benchmark decisions below describe the original hand-drawn fix
 - **Use 35% of nominal grip for the Miata’s centreline speed targets.** At 40%, both setups ran wide late in the lap. The 35% setting lets the two setups complete a paired test at the same speed cap.
 - **Benchmark 0 and 75 kg of ballast on Silverstone.** With stock gearing, grip 0.70, downforce off, a 115.2 km/h cap, and seed `230000`, both finished. The laps took 298.382 s and 298.504 s, with 4.73 s and 4.72 s to reach 80 km/h from the shared rolling start.
 - **Plan car-specific racing-line comparison as a later milestone.** Give each car its own optimized path and overlay synchronized corner entry, apex, and exit data so players can see where and why the paths diverge.
+
+## Miata performance limits
+
+- **Default to vehicle performance and keep lower speed limits in Advanced.** The old 115.2 km/h limit was the shared benchmark setting. The Miata now has room to reach the speed allowed by the simulated drivetrain and resistance.
+- **Use the comparable 2.0-litre roadster’s published 136 mph (219 km/h) for straight-line calibration.** Fit effective drag area against that speed using the simulated engine and gearbox. [Mazda UK specifications](https://media-assets.mazda.eu/raw/upload/mazdauk/globalassets/uk/pdfs/fy159/p2/4.09.24/mx-5/mx-5-price-and-spec-sept-2024.pdf#page=19)
+- **Use the soft-top Club’s 0.92 g skidpad measurement as a grip reference.** The Sport has a different tyre fitment and its grip remains an estimate. Use the circuit geometry and simulated tyres to set corner targets. [MotorTrend road test](https://www.motortrend.com/reviews/2024-mazda-mx-5-miata-rf-club-first-test-review) · [Mazda US specification deck](https://filecache.mediaroom.com/mr5mr_mazdausa2/223524/download/2024%20MX-5%20Spec%20Deck.pdf#page=10)
+- **Give the Silverstone controller an 80 m speed preview and 40% grip budget.** Earlier braking and conservative corner targets let both setups finish. Stock reaches 170.0 km/h and sustains a peak 0.89 g over one second on the lap. The straight-line test settles at 219.5 km/h.

@@ -367,45 +367,86 @@ test("Silverstone automatic gearboxes match Python RPM and pedal traces", async 
   }
 });
 
-test("stock and ballasted Miatas match the Python Silverstone reference", async () => {
+test("Miata vehicle-limit laps are uncapped by the old 32 m/s preset", async () => {
   const carId = "mazda-mx5-2024-sport";
   const preset = fixture.vehiclePresets[carId];
+  const references = fixture.golden.mazdaPerformanceByBallast;
+  assert.ok(references, "Python exported vehicle-limit references");
+  assert.equal(preset.dynamicVehicle.maxSpeedMps, 65);
+  assert.ok(preset.referenceTopSpeedMps > 60 && preset.referenceTopSpeedMps < 62);
+  const straightLineSpeed = references.stock.straightLineTopSpeedMps;
+  close(straightLineSpeed, preset.referenceTopSpeedMps, 0.25, "calibrated straight-line speed");
+  assert.ok(references.stock.peakOneSecondCgLateralAccelMps2 > 0.85 * preset.gripConfig.gravityMps2);
+  assert.ok(references.stock.peakOneSecondCgLateralAccelMps2 < 0.93 * preset.gripConfig.gravityMps2);
   const runs = await simulateBaselineCaps(
-    fixture, [32, 32], () => {}, ["standard", "standard"],
-    undefined, undefined, true, undefined, carId, [0, 75],
+    fixture, [65, 65], () => {}, ["standard", "standard"],
+    [preset.defaultGripMu, preset.defaultGripMu], [0, 0], true,
+    undefined, carId, [0, 75],
+  );
+  for (const [index, run] of runs.entries()) {
+    const reference = references[index === 0 ? "stock" : "ballast_75kg"];
+    const ballast = index * 75;
+    assert.equal(run.outcome, "lap_complete", `${ballast} kg outcome`);
+    assertReference(run, reference);
+    close(run.lapTime, reference.lapTimeS, 0.001, `${ballast} kg lap time`);
+    assert.equal(run.frames.length - 1, reference.steps, `${ballast} kg steps`);
+    const peakSpeed = Math.max(...run.frames.map((frame) => frame[4]));
+    close(peakSpeed, reference.peakSpeedMps, 0.005, `${ballast} kg track peak speed`);
+    assert.ok(peakSpeed > 32, `${ballast} kg exceeds the previous 32 m/s ceiling`);
+    assert.ok(peakSpeed < preset.referenceTopSpeedMps, `${ballast} kg track corners keep lap peak below straight-line top speed`);
+    assert.equal(run.massKg, preset.dynamicVehicle.massKg + ballast);
+    let timeTo80 = null;
+    for (let frameIndex = 1; frameIndex < run.frames.length; frameIndex += 1) {
+      const before = run.frames[frameIndex - 1];
+      const after = run.frames[frameIndex];
+      if (before[4] < 80 / 3.6 && after[4] >= 80 / 3.6) {
+        const fraction = (80 / 3.6 - before[4]) / (after[4] - before[4]);
+        timeTo80 = before[0] + fraction * (after[0] - before[0]);
+        break;
+      }
+    }
+    close(timeTo80, reference.timeTo80KphS, 0.002, `${ballast} kg time to 80 km/h`);
+    assert.equal(run.frames.slice(1).filter((frame, frameIndex) => frame[20] !== run.frames[frameIndex][20]).length,
+      reference.gearShiftCount, `${ballast} kg gear changes`);
+    for (const sample of reference.snapshots) {
+      const frame = run.frames[sample.step];
+      const label = `${ballast} kg, step ${sample.step}`;
+      close(frame[1], sample.state.x, 0.01, `${label} x`);
+      close(frame[2], sample.state.y, 0.01, `${label} y`);
+      close(frame[4], sample.state.speed, 0.005, `${label} speed`);
+      for (const [wheel, expected] of sample.wheelNormalLoadsN.entries()) {
+        close(frame[12 + wheel], expected, 0.5, `${label} wheel ${wheel} load`);
+        close(frame[16 + wheel], sample.wheelUtilization[wheel], 0.002, `${label} wheel ${wheel} grip`);
+      }
+      assert.equal(frame[20], sample.powertrain.gear, `${label} gear`);
+      close(frame[21], sample.powertrain.engineRpm, 0.1, `${label} RPM`);
+    }
+  }
+});
+
+test("the original 32 m/s Miata comparison remains reproducible", async () => {
+  const carId = "mazda-mx5-2024-sport";
+  const legacyFixture = structuredClone(fixture);
+  const preset = legacyFixture.vehiclePresets[carId];
+  preset.dynamicVehicle.maxBrakingMps2 = 6;
+  preset.gripConfig.mu = 0.7;
+  preset.defaultGripMu = 0.7;
+  preset.gripPlannerReserveFraction = 0.35;
+  preset.speedPlannerLookaheadM = 20;
+  preset.roadLoadConfig.dragCoefficient = 0.34;
+  preset.roadLoadConfig.frontalAreaM2 = 1.82;
+  const runs = await simulateBaselineCaps(
+    legacyFixture, [32, 32], () => {}, ["standard", "standard"],
+    [0.7, 0.7], [0, 0], true, undefined, carId, [0, 75],
   );
   const references = Object.values(fixture.golden.mazdaByBallast);
   for (const [index, run] of runs.entries()) {
     const ballast = index * 75;
     const reference = references.find((entry) => entry.ballastKg === ballast);
     assert.ok(reference, `reference with ${ballast} kg ballast`);
-    assert.equal(run.carId, carId);
-    assert.equal(run.ballastKg, ballast);
-    assert.equal(run.massKg, preset.dynamicVehicle.massKg + ballast);
     assert.equal(run.outcome, "lap_complete");
     assertReference(run, reference);
-    const target = 80 / 3.6;
-    const crossing = run.frames.findIndex((frame) => frame[4] >= target);
-    assert.ok(crossing > 0, "car reaches 80 km/h from below");
-    const before = run.frames[crossing - 1];
-    const after = run.frames[crossing];
-    const time = before[0] + (after[0] - before[0]) * (target - before[4]) / (after[4] - before[4]);
-    close(time, reference.timeTo80KphS, 0.002, `${ballast} kg first 80 km/h`);
-    for (const sample of reference.snapshots) {
-      const frame = run.frames[sample.step];
-      const label = `${ballast} kg, step ${sample.step}`;
-      const loads = frame.slice(12, 16);
-      const expectedWeight = (preset.dynamicVehicle.massKg + ballast) * preset.gripConfig.gravityMps2;
-      close(loads.reduce((sum, load) => sum + load, 0), expectedWeight, 0.02, `${label} total normal load`);
-      for (const [wheel, expected] of sample.wheelNormalLoadsN.entries()) {
-        close(loads[wheel], expected, 0.5, `${label} wheel ${wheel} load`);
-        close(frame[16 + wheel], sample.wheelUtilization[wheel], 0.002, `${label} wheel ${wheel} grip use`);
-      }
-      assert.equal(frame[20], sample.powertrain.gear, `${label} gear`);
-      close(frame[21], sample.powertrain.engineRpm, 0.1, `${label} RPM`);
-    }
   }
-  assert.notEqual(runs[0].lapTime, runs[1].lapTime);
 });
 
 test("legacy fixtures retain the zero-road-load benchmark", async () => {

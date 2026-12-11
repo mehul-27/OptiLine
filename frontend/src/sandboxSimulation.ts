@@ -55,8 +55,11 @@ export interface SandboxVehiclePreset {
   driveForceRearFraction: number;
   peakPowerKw: number;
   defaultGripMu: number;
+  referenceTopSpeedMps: number;
+  referenceTopSpeedSourceUrl: string;
   stockGearSetupId: GearSetupId;
   gripPlannerReserveFraction?: number;
+  speedPlannerLookaheadM?: number;
 }
 
 export interface RoadLoadConfig {
@@ -357,7 +360,11 @@ async function simulateRun(
   index: 0 | 1,
   onProgress: (progress: SimulationProgress) => void,
 ): Promise<SandboxRun> {
-  if (!(speedCap >= 12 && speedCap <= 32)) throw new Error("Speed caps must be from 12 to 32 m/s");
+  const carPreset = carId === undefined ? undefined : fixture.vehiclePresets?.[carId];
+  const maximumSpeedCap = carPreset?.dynamicVehicle.maxSpeedMps ?? 32;
+  if (!(Number.isFinite(speedCap) && speedCap >= 12 && speedCap <= maximumSpeedCap)) {
+    throw new Error(`Speed caps must be from 12 to ${maximumSpeedCap} m/s`);
+  }
   const points = fixture.centerline.points;
   const cumulative = [0];
   for (let i = 0; i < points.length; i += 1) {
@@ -368,7 +375,6 @@ async function simulateRun(
   const curvature = [...fixture.centerline.curvature, fixture.centerline.curvature[0]];
   const pathSamples = fixture.baselinePath.samples;
   const pathS = pathSamples.map((sample) => sample.s);
-  const carPreset = carId === undefined ? undefined : fixture.vehiclePresets?.[carId];
   if (carId !== undefined && (!carPreset || carPreset.schemaVersion !== 1 || carPreset.carId !== carId)) {
     throw new Error(`Unknown vehicle preset: ${carId}`);
   }
@@ -452,7 +458,8 @@ async function simulateRun(
     const arcLength = positiveModulo(gripMu === undefined ? progress : projection.s, pathSamples[pathSamples.length - 1].s);
     let targetSpeed = interpolate(arcLength, pathS, pathSpeed);
     if (gripMu !== undefined) {
-      targetSpeed = Math.min(targetSpeed, interpolate(positiveModulo(arcLength + 20, pathSamples[pathSamples.length - 1].s), pathS, pathSpeed));
+      const speedLookaheadM = carPreset?.speedPlannerLookaheadM ?? 20;
+      targetSpeed = Math.min(targetSpeed, interpolate(positiveModulo(arcLength + speedLookaheadM, pathSamples[pathSamples.length - 1].s), pathS, pathSpeed));
     }
     const [offset, headingError, upcomingCurvature] = gripMu === undefined
       ? observationFeatures(fixture, state, projection, cumulative, trackLength, curvature)
@@ -760,8 +767,10 @@ export async function simulateBaselineCaps(
     if (!(carPreset?.dynamicVehicle ?? fixture.dynamicVehicle)) throw new Error("Gearbox runs require dynamicVehicle configuration");
   }
   if (carPreset) {
-    const presetValues = [carPreset.dynamicVehicle.massKg, carPreset.dynamicVehicle.yawInertiaKgM2, carPreset.peakPowerKw, carPreset.defaultGripMu];
+    const presetValues = [carPreset.dynamicVehicle.massKg, carPreset.dynamicVehicle.yawInertiaKgM2, carPreset.peakPowerKw, carPreset.defaultGripMu, carPreset.referenceTopSpeedMps];
     if (presetValues.some((value) => !Number.isFinite(value) || value <= 0)
+      || carPreset.referenceTopSpeedMps > carPreset.dynamicVehicle.maxSpeedMps
+      || typeof carPreset.referenceTopSpeedSourceUrl !== "string" || carPreset.referenceTopSpeedSourceUrl.length === 0
       || !Number.isFinite(carPreset.driveForceRearFraction) || carPreset.driveForceRearFraction < 0 || carPreset.driveForceRearFraction > 1
       || carPreset.defaultGripMu > 2
       || carPreset.powertrainConfig.driveForceRearFraction !== undefined
@@ -801,6 +810,12 @@ export async function simulateBaselineCaps(
     if (dynamicValues.some((value) => !Number.isFinite(value) || value <= 0)
       || dynamic.lowSpeedTransitionEndMps <= dynamic.lowSpeedTransitionStartMps) {
       throw new Error("Grip simulation has invalid dynamicVehicle values");
+    }
+    if (carPreset?.referenceTopSpeedMps !== undefined
+      && (!Number.isFinite(carPreset.referenceTopSpeedMps)
+        || carPreset.referenceTopSpeedMps <= 32
+        || carPreset.referenceTopSpeedMps > dynamic.maxSpeedMps)) {
+      throw new Error("Vehicle preset has invalid referenceTopSpeedMps");
     }
     const grip = carPreset?.gripConfig ?? fixture.gripConfig;
     if (!grip || grip.schemaVersion !== 1

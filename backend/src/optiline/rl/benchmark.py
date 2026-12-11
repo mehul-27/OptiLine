@@ -183,11 +183,15 @@ class DynamicCentrelineController:
         road_load: RoadLoadConfig | None = None,
         downforce: DownforceConfig | None = None,
         reserve_fraction: float = 0.40,
+        speed_lookahead_m: float = _DYNAMIC_SPEED_LOOKAHEAD_M,
         sample_count: int = _PATH_SAMPLE_COUNT,
     ) -> None:
         self._vehicle = vehicle
         self._road_load = road_load
         self._downforce = downforce
+        if not math.isfinite(speed_lookahead_m) or speed_lookahead_m < 0.0:
+            raise ValueError("speed_lookahead_m must be finite and non-negative")
+        self._speed_lookahead_m = speed_lookahead_m
         self._path = build_baseline_path(track, sample_count=sample_count)
         self._profile = build_grip_speed_profile(
             self._path,
@@ -215,7 +219,7 @@ class DynamicCentrelineController:
         speed_now = float(np.interp(arc_length, self._profile_s, self._profile_speeds))
         speed_ahead = float(
             np.interp(
-                (arc_length + _DYNAMIC_SPEED_LOOKAHEAD_M) % self._path.length_m,
+                (arc_length + self._speed_lookahead_m) % self._path.length_m,
                 self._profile_s,
                 self._profile_speeds,
             ),

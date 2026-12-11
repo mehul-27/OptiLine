@@ -54,9 +54,11 @@ Each frame records the pose and speed at its timestamp. The pedal values show th
 
 ## Live Silverstone sandbox
 
-Choose **Live sandbox** in the viewer and select **Run comparison** to drive the 2024 Mazda MX-5 Miata Sport with and without 75 kg of centred ballast. Both setups start from seed `230000`. Simple view shows the car’s weight and basic lap telemetry. Advanced lets you change ballast, speed cap, drag, tyre grip, downforce, and gearing independently, and inspect gear, RPM, signal traces, and individual wheel loads. The map shows B’s time gap to A at their shared track position.
+Choose **Live sandbox** in the viewer and select **Run comparison** to drive the 2024 Mazda MX-5 Miata Sport with and without 75 kg of centred ballast. Both setups start from seed `230000`. Simple view uses the vehicle’s performance and shows the car’s weight and basic lap telemetry. Advanced lets you set an optional speed limit and change ballast, drag, tyre grip, downforce, and gearing. It also shows gear, RPM, signal traces, and individual wheel loads. The map shows B’s time gap to A at their shared track position.
 
 The four-wheel planar model applies engine torque at the rear tyres. It uses Mazda’s published curb mass, static weight split, geometry, engine anchors, and gearbox ratios, with estimates for tyre and aerodynamic properties and torque between the published points. The simulated driver shifts automatically. Short gearing is an experimental final-drive ratio. Point ballast at the centre of gravity increases the mass and rolling resistance force while keeping the static weight split and yaw inertia fixed. [Mazda specification deck](https://filecache.mediaroom.com/mr5mr_mazdausa2/223524/download/2024%20MX-5%20Spec%20Deck.pdf#page=10)
+
+The model checks straight-line top speed against the comparable UK 2.0-litre roadster. The tyre grip estimate is informed by skidpad data from the US soft-top Club. Silverstone peak and corner speeds come from the simulated drive, which uses its own path and braking points. [Mazda UK specifications](https://media-assets.mazda.eu/raw/upload/mazdauk/globalassets/uk/pdfs/fy159/p2/4.09.24/mx-5/mx-5-price-and-spec-sept-2024.pdf#page=19) · [MotorTrend road test](https://www.motortrend.com/reviews/2024-mazda-mx-5-miata-rf-club-first-test-review)
 
 Python supplies the circuit geometry and reference laps. The frontend tests check poses, progress, lap times, pedal commands, grip use, and terminal events against the Python reference data. To regenerate the inputs and reference results, run `uv` from `backend`.
 
