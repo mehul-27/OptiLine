@@ -12,7 +12,7 @@ from optiline.core.planning.lap_time import compute_lap_time
 from optiline.core.vehicle.downforce import DownforceConfig
 from optiline.core.vehicle.dynamic_config import DynamicVehicleConfig
 from optiline.core.vehicle.road_load import RoadLoadConfig
-from optiline.core.vehicle.tyre_grip import TyreGripConfig
+from optiline.core.vehicle.tyre_grip import TyreGripConfig, tyre_force_limit_n
 
 _CONVERGENCE_TOL = 1e-12
 
@@ -182,15 +182,54 @@ def build_grip_speed_profile(
         else 0.0
     )
 
+    reference_mass = tyre_grip.reference_mass_kg or vehicle.mass_kg
+    reference_wheel_load = reference_mass * tyre_grip.gravity_mps2 / 4.0
+
     def grip_limit(speed: float) -> float:
         aero_acceleration = downforce_accel_coefficient * speed * speed
+        if tyre_grip.load_sensitivity_exponent > 0.0:
+            aero_force = (
+                downforce.total_downforce_n(speed) if downforce is not None else 0.0
+            )
+            front_load_per_tyre = (
+                vehicle.mass_kg
+                * tyre_grip.gravity_mps2
+                * tyre_grip.front_static_load_fraction
+                + aero_force * (downforce.front_balance if downforce is not None else 0.0)
+            ) / 2.0
+            rear_load_per_tyre = (
+                vehicle.mass_kg
+                * tyre_grip.gravity_mps2
+                * (1.0 - tyre_grip.front_static_load_fraction)
+                + aero_force * (1.0 - downforce.front_balance if downforce is not None else 0.0)
+            ) / 2.0
+            front_capacity = 2.0 * tyre_force_limit_n(
+                tyre_grip, front_load_per_tyre, reference_wheel_load
+            )
+            rear_capacity = 2.0 * tyre_force_limit_n(
+                tyre_grip, rear_load_per_tyre, reference_wheel_load
+            )
+            return reserve_fraction * (front_capacity + rear_capacity) / vehicle.mass_kg
         return base_grip + reserve_fraction * tyre_grip.mu * aero_acceleration
 
     speeds = np.full(count, vehicle.max_speed_mps, dtype=np.float64)
     for index, curve in enumerate(curvature):
-        effective_curve = curve - reserve_fraction * tyre_grip.mu * downforce_accel_coefficient
-        if effective_curve > 0.0:
-            speeds[index] = min(speeds[index], math.sqrt(base_grip / effective_curve))
+        if tyre_grip.load_sensitivity_exponent > 0.0:
+            if curve > 0.0:
+                low_speed = 0.0
+                high_speed = vehicle.max_speed_mps
+                for _ in range(48):
+                    candidate_speed = (low_speed + high_speed) / 2.0
+                    available_lateral = grip_limit(candidate_speed)
+                    if candidate_speed**2 * curve <= available_lateral:
+                        low_speed = candidate_speed
+                    else:
+                        high_speed = candidate_speed
+                speeds[index] = low_speed
+        else:
+            effective_curve = curve - reserve_fraction * tyre_grip.mu * downforce_accel_coefficient
+            if effective_curve > 0.0:
+                speeds[index] = min(speeds[index], math.sqrt(base_grip / effective_curve))
     if np.any(speeds <= 0.0) or np.any(~np.isfinite(speeds)):
         raise ValueError("grip speed profile has invalid initial speed caps")
 

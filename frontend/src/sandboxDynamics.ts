@@ -27,6 +27,8 @@ export interface GripConfig {
   gravityMps2: number;
   frontStaticLoadFraction: number;
   centerOfGravityHeightM?: number;
+  loadSensitivityExponent?: number;
+  referenceMassKg?: number | null;
 }
 
 export interface DownforceConfig {
@@ -106,14 +108,51 @@ function rawTireDemands(state: DynamicState, control: DynamicControl, vehicle: D
 }
 
 function clipAxle(fx: number, fy: number, capacity: number, mu: number): { fx: number; fy: number; utilization: number } {
-  const forceNorm = Math.hypot(fx, fy);
-  const forceLimit = mu * Math.max(capacity, 0);
-  if (forceLimit <= 0) return { fx: 0, fy: 0, utilization: 0 };
-  if (forceNorm > forceLimit && forceNorm > 0) {
-    const scale = forceLimit / forceNorm;
-    return { fx: fx * scale, fy: fy * scale, utilization: 1 };
+  const limited = limitCombinedTireForce(fx, fy, mu * Math.max(capacity, 0));
+  return { fx: limited.fxN, fy: limited.fyN, utilization: limited.utilization };
+}
+
+function loadSensitiveCapacityN(normalLoadN: number, mu: number, exponent = 0, referenceLoadN = normalLoadN): number {
+  if (normalLoadN <= 0) return 0;
+  if (exponent === 0) return mu * normalLoadN;
+  const relativeLoad = Math.max(normalLoadN / Math.max(referenceLoadN, 1e-9), 0.1);
+  const multiplier = clamp(relativeLoad ** -exponent, 0.5, 1.5);
+  return mu * multiplier * normalLoadN;
+}
+
+export function limitCombinedTireForce(fxN: number, fyN: number, forceLimitN: number): { fxN: number; fyN: number; utilization: number } {
+  const forceNorm = Math.hypot(fxN, fyN);
+  if (forceLimitN <= 0) return { fxN: 0, fyN: 0, utilization: 0 };
+  if (forceNorm > forceLimitN && forceNorm > 0) {
+    const scale = forceLimitN / forceNorm;
+    return { fxN: fxN * scale, fyN: fyN * scale, utilization: 1 };
   }
-  return { fx, fy, utilization: forceLimit > 0 ? forceNorm / forceLimit : 0 };
+  return { fxN, fyN, utilization: forceNorm / forceLimitN };
+}
+
+export function effectiveGripCoefficient(
+  normalLoadN: number,
+  grip: GripConfig,
+  mu = 1,
+): number {
+  const referenceWheelLoadN = referenceWheelLoad(grip, normalLoadN);
+  return normalLoadN > 0
+    ? loadSensitiveCapacityN(normalLoadN, mu, grip.loadSensitivityExponent, referenceWheelLoadN) / normalLoadN
+    : 0;
+}
+
+function referenceWheelLoad(grip: GripConfig, fallbackLoadN: number): number {
+  const mass = grip.referenceMassKg;
+  if (typeof mass === "number" && Number.isFinite(mass) && mass > 0) return mass * grip.gravityMps2 / 4;
+  if ((grip.loadSensitivityExponent ?? 0) > 0) {
+    throw new RangeError("Load-sensitive tyre grip requires a fixed referenceMassKg");
+  }
+  return fallbackLoadN;
+}
+
+export function wheelGripCapacityN(normalLoadN: number, grip: GripConfig, mu = 1): number {
+  const referenceWheelLoadN = referenceWheelLoad(grip, normalLoadN);
+  return loadSensitiveCapacityN(normalLoadN, mu, grip.loadSensitivityExponent, referenceWheelLoadN);
 }
 
 function computeTireForces(
@@ -164,10 +203,6 @@ function computeTireForces(
     rearLoadN,
     totalDownforceN,
   };
-}
-
-function clipWheel(fx: number, fy: number, normalN: number, mu: number): { fx: number; fy: number; utilization: number } {
-  return clipAxle(fx, fy, normalN, mu);
 }
 
 function computeFourWheelForces(
@@ -221,16 +256,17 @@ function computeFourWheelForces(
     const fy: WheelValues = [0, 0, 0, 0];
     const util: WheelValues = [0, 0, 0, 0];
     for (let i = 0; i < 4; i += 1) {
-      const clipped = clipWheel(demandFx[i], demandFy[i], loads[i], mu);
+      const forceLimit = wheelGripCapacityN(loads[i], grip, mu);
+      const clipped = limitCombinedTireForce(demandFx[i], demandFy[i], forceLimit);
       util[i] = clipped.utilization;
       if (i < 2) {
         const c = Math.cos(control.steering);
         const s = Math.sin(control.steering);
-        fx[i] = clipped.fx * c - clipped.fy * s;
-        fy[i] = clipped.fx * s + clipped.fy * c;
+        fx[i] = clipped.fxN * c - clipped.fyN * s;
+        fy[i] = clipped.fxN * s + clipped.fyN * c;
       } else {
-        fx[i] = clipped.fx;
-        fy[i] = clipped.fy;
+        fx[i] = clipped.fxN;
+        fy[i] = clipped.fyN;
       }
     }
     return { fx, fy, util };

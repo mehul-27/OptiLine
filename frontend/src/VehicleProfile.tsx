@@ -1,3 +1,5 @@
+import type { GripConfig } from "./sandboxDynamics";
+
 export type VehicleProfileData = {
   schemaVersion: number;
   name: string;
@@ -6,7 +8,7 @@ export type VehicleProfileData = {
   referenceTopSpeedMps?: number;
   referenceTopSpeedSourceUrl?: string;
   dynamicVehicle: { massKg: number; maxSpeedMps: number };
-  gripConfig: { frontStaticLoadFraction: number };
+  gripConfig: GripConfig;
 };
 
 export function powerToWeight(powerKw: number, massKg: number): string {
@@ -35,10 +37,11 @@ export function VehicleProfile({ car }: { car: VehicleProfileData }) {
         <ul>
           <li><strong>Acceleration</strong> The same engine has less power per tonne with ballast.</li>
           <li><strong>Braking</strong> At the same speed, a heavier car carries more energy. In this model stopping also depends on tyre grip and the brake limit.</li>
-          <li><strong>Cornering</strong> A heavier car needs more sideways force to take the same corner at the same speed. More load shifts to the outside tyres.</li>
+          <li><strong>Cornering</strong> A heavier car needs more sideways force at the same speed. Each tyre gains force less quickly as its load rises, so extra weight reduces cornering grip per kg.</li>
           <li><strong>Aero and rolling resistance</strong> The same downforce is a smaller share of a heavier car’s weight. Rolling resistance force rises with mass.</li>
         </ul>
         <p>The model adds ballast at the centre of gravity, keeping the static front/rear percentage and yaw inertia fixed. It uses Mazda’s published specifications with estimated tyre, aero, inertia, and torque-curve inputs. The simulated driver shifts automatically.</p>
+        {car.gripConfig.loadSensitivityExponent ? <p>The tyre’s force rises with load to the power of {(1 - car.gripConfig.loadSensitivityExponent).toFixed(3)}. This estimate uses a published passenger-car fit. <a href="https://doi.org/10.3390/app152212269" target="_blank" rel="noreferrer">Tyre research ↗</a></p> : null}
       </details>
     </section>
   );

@@ -73,7 +73,7 @@ from optiline.core.vehicle.powertrain import (
 )
 from optiline.core.vehicle.road_load import RoadLoadConfig
 from optiline.core.vehicle.state import VehicleControl, VehicleState
-from optiline.core.vehicle.tyre_grip import TyreGripConfig
+from optiline.core.vehicle.tyre_grip import TyreGripConfig, tyre_force_limit_n
 
 
 @dataclass(frozen=True)
@@ -386,6 +386,8 @@ def _four_wheel_quantities(
         double_track,
         powertrain_config,
     )
+    reference_mass = tyre_grip.reference_mass_kg or config.mass_kg
+    reference_wheel_load = reference_mass * tyre_grip.gravity_mps2 / 4.0
 
     def clipped_forces(
         loads: tuple[float, float, float, float],
@@ -398,7 +400,7 @@ def _four_wheel_quantities(
             fx_local, fy_local, utilization = _clip_friction_circle(
                 fx_local,
                 fy_local,
-                tyre_grip.mu * max(normal_load, 0.0),
+                tyre_force_limit_n(tyre_grip, normal_load, reference_wheel_load),
             )
             if front:
                 fx_body = fx_local * cos_steering - fy_local * sin_steering

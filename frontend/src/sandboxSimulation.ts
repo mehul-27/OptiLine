@@ -1,7 +1,7 @@
 export type Point = readonly [number, number];
 export type ReplayFrame = [number, number, number, number, number, number, number, number, ...(number | undefined)[]];
 
-import { axleNormalLoads, axleUtilization, blendState, dynamicGripStep, lowSpeedBlend, staticGripLateralAccel, wheelNormalLoads, wheelUtilization, wheelbaseM, type DownforceConfig, type DoubleTrackConfig, type DynamicState, type GripConfig, type WheelValues } from "./sandboxDynamics.ts";
+import { axleNormalLoads, axleUtilization, blendState, dynamicGripStep, lowSpeedBlend, staticGripLateralAccel, wheelGripCapacityN, wheelNormalLoads, wheelUtilization, wheelbaseM, type DownforceConfig, type DoubleTrackConfig, type DynamicState, type GripConfig, type WheelValues } from "./sandboxDynamics.ts";
 import { advancePowertrain, validatePowertrainConfig, type GearSetupId, type PowertrainConfig, type PowertrainState } from "./sandboxPowertrain.ts";
 
 export interface SandboxFixture {
@@ -167,20 +167,47 @@ function buildSpeedProfile(fixture: SandboxFixture, speedCap: number, gripMu?: n
   const reserve = gripMu === undefined ? 1 : plannerReserveFraction ?? 0.4;
   const gripLimitAtSpeed = (speed: number) => {
     if (gripMu === undefined || !gripConfig) return LATERAL_ACCELERATION_MPS2;
-    const downforceAccel = downforce && dynamicVehicle
-      ? 0.5 * downforce.airDensityKgM3 * downforce.coefficientAreaM2 * speed ** 2 / dynamicVehicle.massKg
+    if ((gripConfig.loadSensitivityExponent ?? 0) === 0) {
+      const downforceAccel = downforce && dynamicVehicle
+        ? 0.5 * downforce.airDensityKgM3 * downforce.coefficientAreaM2 * speed ** 2 / dynamicVehicle.massKg
+        : 0;
+      return reserve * gripMu * (gripConfig.gravityMps2 + downforceAccel);
+    }
+    const totalDownforceN = downforce
+      ? 0.5 * downforce.airDensityKgM3 * downforce.coefficientAreaM2 * speed ** 2
       : 0;
-    return reserve * gripMu * (gripConfig.gravityMps2 + downforceAccel);
+    const frontLoadPerWheel = dynamicVehicle
+      ? (dynamicVehicle.massKg * gripConfig.gravityMps2 * gripConfig.frontStaticLoadFraction
+        + totalDownforceN * (downforce?.frontBalance ?? gripConfig.frontStaticLoadFraction)) / 2
+      : 0;
+    const rearLoadPerWheel = dynamicVehicle
+      ? (dynamicVehicle.massKg * gripConfig.gravityMps2 * (1 - gripConfig.frontStaticLoadFraction)
+        + totalDownforceN * (1 - (downforce?.frontBalance ?? gripConfig.frontStaticLoadFraction))) / 2
+      : 0;
+    const totalCapacityN = 2 * wheelGripCapacityN(frontLoadPerWheel, gripConfig, gripMu)
+      + 2 * wheelGripCapacityN(rearLoadPerWheel, gripConfig, gripMu);
+    return reserve * totalCapacityN / (dynamicVehicle?.massKg ?? gripConfig.referenceMassKg ?? 1);
   };
   const speeds = samples.slice(0, count).map((sample) => {
     let curveLimit = speedCap;
     const curve = Math.abs(sample.curvature);
     if (curve > 0 && gripMu !== undefined && gripConfig) {
-      const downforceGain = downforce && dynamicVehicle
-        ? 0.5 * downforce.airDensityKgM3 * downforce.coefficientAreaM2 / dynamicVehicle.massKg
-        : 0;
-      const denominator = curve - reserve * gripMu * downforceGain;
-      if (denominator > 0) curveLimit = Math.sqrt(reserve * gripMu * gripConfig.gravityMps2 / denominator);
+      if ((gripConfig.loadSensitivityExponent ?? 0) > 0) {
+        let low = 0;
+        let high = speedCap;
+        for (let iteration = 0; iteration < 48; iteration += 1) {
+          const mid = (low + high) / 2;
+          if (mid * mid * curve <= gripLimitAtSpeed(mid)) low = mid;
+          else high = mid;
+        }
+        curveLimit = low;
+      } else {
+        const downforceGain = downforce && dynamicVehicle
+          ? 0.5 * downforce.airDensityKgM3 * downforce.coefficientAreaM2 / dynamicVehicle.massKg
+          : 0;
+        const denominator = curve - reserve * gripMu * downforceGain;
+        if (denominator > 0) curveLimit = Math.sqrt(reserve * gripMu * gripConfig.gravityMps2 / denominator);
+      }
     } else if (curve > 0) {
       curveLimit = Math.sqrt(LATERAL_ACCELERATION_MPS2 / curve);
     }

@@ -55,7 +55,7 @@ function SetupControls({ run, setup, car, onChange, disabled }: {
           {Object.entries(dragSetups).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
         </select>
       </label>
-      <label>Tyre grip
+      <label>Reference tyre grip
         <select value={grip} aria-describedby="grip-help" onChange={(event) => onChange({ ...setup, grip: Number(event.target.value) })}>
           {availableGrip.map((value) => <option key={value} value={value}>{value.toFixed(2)}{value === car.defaultGripMu ? " (stock estimate)" : ""}</option>)}
         </select>
@@ -208,8 +208,8 @@ export function Sandbox() {
           setError(data.message);
           return;
         }
-        const a = { ...data.runs[0], label: `A · ${speedLimitLabel(setupA.cap)}`, setupLabel: setupLabel(setupA), manualSpeedLimit: setupA.cap !== null };
-        const b = { ...data.runs[1], label: `B · ${speedLimitLabel(setupB.cap)}`, setupLabel: setupLabel(setupB), manualSpeedLimit: setupB.cap !== null };
+        const a = { ...data.runs[0], label: `A · ${speedLimitLabel(setupA.cap)}`, setupLabel: setupLabel(setupA), manualSpeedLimit: setupA.cap !== null, tyreModel: { config: car.gripConfig, referenceGrip: setupA.grip } };
+        const b = { ...data.runs[1], label: `B · ${speedLimitLabel(setupB.cap)}`, setupLabel: setupLabel(setupB), manualSpeedLimit: setupB.cap !== null, tyreModel: { config: car.gripConfig, referenceGrip: setupB.grip } };
         setResult({
           id: ++sequence.current,
           runs: [a, b],
@@ -258,7 +258,7 @@ export function Sandbox() {
         {advanced ? <>
         <div className="setup-hints">
           <p id="drag-help"><strong>Drag</strong> Low drag is an experiment with less air resistance and lower throttle at steady speed.</p>
-          <p id="grip-help"><strong>Tyre grip</strong> Higher grip lets the car brake harder and carry more speed through corners.</p>
+          <p id="grip-help"><strong>Tyre grip</strong> This sets grip at the stock tyre load. As a tyre takes more load, it gains less grip per extra kilogram.</p>
           <p id="downforce-help"><strong>Downforce</strong> Air presses the car into the track. The effect gets stronger at speed and gives the tyres more grip.</p>
           <p id="gearing-help"><strong>Gearing</strong> Short gears give the wheels more torque at the same engine RPM and reach shift points at lower speeds.</p>
         </div>

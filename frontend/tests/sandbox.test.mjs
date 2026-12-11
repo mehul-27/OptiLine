@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { limitCombinedTireForce, wheelGripCapacityN } from "../src/sandboxDynamics.ts";
 import { simulateBaselineCaps } from "../src/sandboxSimulation.ts";
 
 const fixture = JSON.parse(
@@ -10,6 +11,59 @@ const fixture = JSON.parse(
 function close(actual, expected, tolerance, label) {
   assert.ok(Math.abs(actual - expected) <= tolerance, `${label}: ${actual} vs ${expected}`);
 }
+
+test("load-sensitive tyre capacity preserves the reference and penalizes higher wheel loads", () => {
+  const grip = {
+    schemaVersion: 1,
+    gravityMps2: 9.80665,
+    frontStaticLoadFraction: 0.5,
+    loadSensitivityExponent: 0.107,
+    referenceMassKg: 1000,
+  };
+  const referenceWheelLoadN = 0.5 * grip.referenceMassKg * grip.gravityMps2 / 2;
+  const referenceCapacityN = wheelGripCapacityN(referenceWheelLoadN, grip, 0.9);
+  close(referenceCapacityN, 0.9 * referenceWheelLoadN, 1e-9, "capacity at reference load");
+
+  const evenLoads = [referenceWheelLoadN, referenceWheelLoadN, referenceWheelLoadN, referenceWheelLoadN];
+  const unevenLoads = [1.6 * referenceWheelLoadN, 0.4 * referenceWheelLoadN, ...evenLoads.slice(2)];
+  const capacity = (loads) => loads.reduce((sum, load, index) => (
+    sum + wheelGripCapacityN(load, grip, 0.9)
+  ), 0);
+  assert.ok(capacity(unevenLoads) < capacity(evenLoads), "load transfer reduces total tyre force at fixed total load");
+
+  const ballastedLoads = evenLoads.map((load) => load * 1.15);
+  assert.ok(
+    capacity(ballastedLoads) / 1150 < capacity(evenLoads) / 1000,
+    "fixed stock tyre reference makes ballast reduce available force per vehicle kilogram",
+  );
+  assert.equal(wheelGripCapacityN(0, grip, 0.9), 0);
+  assert.throws(
+    () => wheelGripCapacityN(referenceWheelLoadN, { ...grip, referenceMassKg: undefined }, 0.9),
+    /requires a fixed referenceMassKg/,
+    "a positive load-sensitivity curve must not silently follow ballasted mass",
+  );
+});
+
+test("combined tyre force remains within its load-sensitive friction-circle limit", () => {
+  const limited = limitCombinedTireForce(800, 800, 1000);
+  close(Math.hypot(limited.fxN, limited.fyN), 1000, 1e-9, "combined force magnitude");
+  assert.equal(limited.utilization, 1);
+  assert.ok(limited.fxN < 800 && limited.fyN < 800, "combined demand clips both axes");
+  assert.deepEqual(limitCombinedTireForce(800, 800, 0), { fxN: 0, fyN: 0, utilization: 0 });
+});
+
+test("zero load sensitivity retains the linear μ times load limit", () => {
+  const grip = {
+    schemaVersion: 1,
+    gravityMps2: 9.80665,
+    frontStaticLoadFraction: 0.52,
+    loadSensitivityExponent: 0,
+    referenceMassKg: 1074,
+  };
+  for (const normalLoadN of [0, 100, 1000, 8000]) {
+    close(wheelGripCapacityN(normalLoadN, grip, 0.9), 0.9 * normalLoadN, 1e-9, `${normalLoadN} N linear force limit`);
+  }
+});
 
 function torqueAtRpm(curve, rpm) {
   if (rpm <= curve[0].rpm) return curve[0].torqueNm;
@@ -430,6 +484,7 @@ test("the original 32 m/s Miata comparison remains reproducible", async () => {
   const preset = legacyFixture.vehiclePresets[carId];
   preset.dynamicVehicle.maxBrakingMps2 = 6;
   preset.gripConfig.mu = 0.7;
+  preset.gripConfig.loadSensitivityExponent = 0;
   preset.defaultGripMu = 0.7;
   preset.gripPlannerReserveFraction = 0.35;
   preset.speedPlannerLookaheadM = 20;

@@ -14,6 +14,7 @@ from optiline.core.vehicle.presets import (
     add_center_ballast,
 )
 from optiline.core.vehicle.state import VehicleControl
+from optiline.core.vehicle.tyre_grip import effective_tyre_mu, tyre_force_limit_n
 from scripts.export_browser_sandbox import TRACK_PATH, _dynamic_grip_rollout
 
 
@@ -37,6 +38,9 @@ def test_mazda_preset_has_published_anchors_and_explicit_estimates() -> None:
     assert preset.dynamic_vehicle.max_braking_mps2 == 10.5
     assert preset.dynamic_vehicle.max_speed_mps == 65.0
     assert preset.default_grip_mu == 0.90
+    assert preset.grip_config.load_sensitivity_exponent == pytest.approx(0.107)
+    assert preset.grip_config.reference_mass_kg == pytest.approx(preset.dynamic_vehicle.mass_kg)
+    assert preset.tyre_load_sensitivity_source_url.endswith("#sec3dot3-applsci-15-12269")
     assert preset.grip_planner_reserve_fraction == 0.40
     assert preset.speed_planner_lookahead_m == 80.0
     assert preset.reference_top_speed_mps == pytest.approx(60.79744)
@@ -105,6 +109,48 @@ def test_center_ballast_rejects_invalid_mass() -> None:
         add_center_ballast(vehicle, float("nan"))
 
 
+def test_load_sensitive_capacity_uses_stock_reference_load_for_ballast() -> None:
+    preset = MAZDA_MX5_2024_SPORT
+    grip = preset.grip_config
+    stock = preset.dynamic_vehicle.mass_kg
+    loaded = add_center_ballast(preset.dynamic_vehicle, 150.0)
+    front_reference = stock * grip.gravity_mps2 / 4.0
+    loaded_front_load = loaded.mass_kg * grip.gravity_mps2 * grip.front_static_load_fraction / 2.0
+
+    rear_reference = front_reference
+    stock_front_load = front_reference * grip.front_static_load_fraction * 2.0
+    stock_rear_load = rear_reference * (1 - grip.front_static_load_fraction) * 2.0
+    stock_capacity = 2.0 * tyre_force_limit_n(
+        grip,
+        stock_front_load,
+        front_reference,
+    ) + 2.0 * tyre_force_limit_n(grip, stock_rear_load, rear_reference)
+    loaded_capacity = 2.0 * tyre_force_limit_n(
+        grip,
+        loaded_front_load,
+        front_reference,
+    ) + 2.0 * tyre_force_limit_n(
+        grip,
+        loaded.mass_kg * grip.gravity_mps2 * (1 - grip.front_static_load_fraction) / 2.0,
+        rear_reference,
+    )
+    assert preset.grip_config.reference_mass_kg == pytest.approx(stock)
+    assert 0.0 < effective_tyre_mu(
+        grip.mu,
+        loaded_front_load,
+        front_reference,
+        grip.load_sensitivity_exponent,
+    ) < grip.mu
+    assert loaded_capacity / loaded.mass_kg < stock_capacity / stock
+
+
+def test_positive_load_sensitivity_requires_fixed_reference_mass() -> None:
+    values = MAZDA_MX5_2024_SPORT.grip_config.model_dump(mode="python")
+    values["reference_mass_kg"] = None
+    with pytest.raises(ValueError, match="fixed referenceMassKg"):
+        type(MAZDA_MX5_2024_SPORT.grip_config).model_validate(values)
+
+
 def test_silverstone_fixture_contains_completed_paired_mazda_goldens() -> None:
     project_root = Path(__file__).resolve().parents[3]
     fixture = json.loads(
@@ -149,7 +195,7 @@ def test_silverstone_fixture_contains_completed_paired_mazda_goldens() -> None:
         assert performance_run["straightLineTopSpeedMps"] == pytest.approx(60.98, abs=0.2)
         assert performance_run["peakOneSecondCgLateralAccelMps2"] > 0.0
         assert performance_run["peakOneSecondCgLateralAccelMps2"] < 0.90 * 9.80665
-    assert performance["stock"]["lapTimeS"] == pytest.approx(261.518, abs=0.01)
+    assert performance["stock"]["lapTimeS"] == pytest.approx(261.499, abs=0.01)
 
 
 def test_python_miata_performance_matches_exported_lap_and_speed_references() -> None:

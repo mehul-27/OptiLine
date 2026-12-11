@@ -150,6 +150,7 @@ meter::-moz-meter-bar { background: var(--signal); }
 .wheel-loads dl > div { padding: 6px 8px; background: var(--paper-dark); }
 .wheel-loads dd { display: flex; justify-content: space-between; align-items: baseline; gap: 4px; }
 .wheel-loads small { color: var(--muted); }
+.wheel-loads .tyre-force-limit { color: var(--muted); display: block; margin-top: 4px; font: 500 10px/1.3 var(--mono); }
 .axle-loads dl > div:last-child { text-align: right; }
 .axle-balance { height: 6px; background: #326989; }
 .axle-balance span { display: block; height: 100%; background: var(--red-dark); }

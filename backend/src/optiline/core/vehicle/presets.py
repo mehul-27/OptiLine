@@ -24,6 +24,9 @@ MAZDA_TOP_SPEED_SOURCE_URL = (
     "https://media-assets.mazda.eu/raw/upload/mazdauk/globalassets/uk/pdfs/fy159/"
     "p2/4.09.24/mx-5/mx-5-price-and-spec-sept-2024.pdf#page=19"
 )
+PASSENGER_TYRE_LOAD_SENSITIVITY_SOURCE_URL = (
+    "https://www.mdpi.com/2076-3417/15/22/12269#sec3dot3-applsci-15-12269"
+)
 
 
 class NamedVehiclePreset(BaseModel):
@@ -60,6 +63,10 @@ class NamedVehiclePreset(BaseModel):
     )
     reference_top_speed_source_url: str = Field(
         alias="referenceTopSpeedSourceUrl",
+        min_length=1,
+    )
+    tyre_load_sensitivity_source_url: str = Field(
+        alias="tyreLoadSensitivitySourceUrl",
         min_length=1,
     )
     grip_planner_reserve_fraction: float = Field(
@@ -145,6 +152,10 @@ MAZDA_MX5_2024_SPORT = NamedVehiclePreset.model_validate(
             "aeroDragCoefficient": 0.41,
             "frontalAreaM2": 2.0,
             "rollingResistanceCoefficient": 0.012,
+            "tyreLoadSensitivity": (
+                "Power-law exponent 0.107 proxies a published passenger-car dry-"
+                "concrete fit; it is not a measured MX-5 Sport tyre parameter."
+            ),
             "topSpeedCalibration": (
                 "Drag coefficient times frontal area is calibrated so the modeled "
                 "stock gearbox approaches the published 136 mph roadster top speed."
@@ -187,6 +198,8 @@ MAZDA_MX5_2024_SPORT = NamedVehiclePreset.model_validate(
             "gravityMps2": 9.80665,
             "frontStaticLoadFraction": 0.52,
             "centerOfGravityHeightM": 0.45,
+            "loadSensitivityExponent": 0.107,
+            "referenceMassKg": 2368.0 * 0.45359237,
         },
         "downforceConfig": {
             "schemaVersion": 1,
@@ -235,6 +248,7 @@ MAZDA_MX5_2024_SPORT = NamedVehiclePreset.model_validate(
         "defaultGripMu": 0.90,
         "referenceTopSpeedMps": 136.0 * 0.44704,
         "referenceTopSpeedSourceUrl": MAZDA_TOP_SPEED_SOURCE_URL,
+        "tyreLoadSensitivitySourceUrl": PASSENGER_TYRE_LOAD_SENSITIVITY_SOURCE_URL,
         "gripPlannerReserveFraction": 0.40,
         "speedPlannerLookaheadM": 80.0,
         "stockGearSetupId": "long",

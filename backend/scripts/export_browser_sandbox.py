@@ -887,7 +887,9 @@ def export(output_path: Path) -> dict[str, Any]:
     legacy_mazda_vehicle = mazda.dynamic_vehicle.model_copy(
         update={"max_speed_mps": 32.0, "max_braking_mps2": 6.0},
     )
-    legacy_mazda_grip = mazda.grip_config.model_copy(update={"mu": 0.70})
+    legacy_mazda_grip = mazda.grip_config.model_copy(
+        update={"mu": 0.70, "load_sensitivity_exponent": 0.0},
+    )
     legacy_mazda_road_load = mazda.road_load_config.model_copy(
         update={"drag_coefficient": 0.34, "frontal_area_m2": 1.82},
     )

@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { usePlayback } from "./usePlayback";
 import { formatSpeed } from "./speed";
 import { deltaAtSharedDistance, firstPassages } from "./lapDelta";
+import { wheelGripCapacityN, type GripConfig } from "./sandboxDynamics";
 
 type Point = [number, number];
 export type Frame = [
@@ -18,6 +19,7 @@ export type Run = {
   lapTime: number | null;
   speedCapMps: number;
   manualSpeedLimit?: boolean;
+  tyreModel?: { config: GripConfig; referenceGrip: number };
   setupLabel?: string;
   frames: Frame[];
 };
@@ -223,7 +225,7 @@ function AxleLoads({ front, rear, downforce }: { front: number; rear: number; do
   );
 }
 
-function WheelLoads({ loads, grips }: { loads: number[]; grips: Array<number | undefined> }) {
+function WheelLoads({ loads, grips, tyreModel }: { loads: number[]; grips: Array<number | undefined>; tyreModel?: Run["tyreModel"] }) {
   return (
     <div className="wheel-loads">
       <div className="telemetry-title">Tyre telemetry <span>Load / Grip used</span></div>
@@ -232,6 +234,9 @@ function WheelLoads({ loads, grips }: { loads: number[]; grips: Array<number | u
           <div key={label}>
             <dt>{label}</dt>
             <dd>{(loads[index] / 1000).toFixed(2)}&nbsp;kN {grips[index] !== undefined && <small>{Math.round(grips[index] * 100)}%</small>}</dd>
+            {tyreModel && <dd className="tyre-force-limit">
+              {(wheelGripCapacityN(loads[index], tyreModel.config, tyreModel.referenceGrip) / 1000).toFixed(2)}&nbsp;kN force limit
+            </dd>}
           </div>
         ))}
       </dl>
@@ -315,7 +320,7 @@ export function ReplayPlayer({ replay, run, comparison, compact = false }: {
               <AxleLoads front={frame[9]} rear={frame[10]} downforce={frame[11]} />
             )}
             {!compact && frame[12] !== undefined && frame[13] !== undefined && frame[14] !== undefined && frame[15] !== undefined && (
-              <WheelLoads loads={[frame[12], frame[13], frame[14], frame[15]]} grips={[frame[16], frame[17], frame[18], frame[19]]} />
+              <WheelLoads loads={[frame[12], frame[13], frame[14], frame[15]]} grips={[frame[16], frame[17], frame[18], frame[19]]} tyreModel={activeRun.tyreModel} />
             )}
             {!compact && <>
               <SpeedTrace run={activeRun} time={time} duration={duration} />
