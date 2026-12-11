@@ -186,3 +186,4 @@ The named-circuit benchmark decisions below describe the original hand-drawn fix
 - **Draw the recorded path at circuit scale with a turn close-up.** Derive turn windows from mapped curvature and mark the sample nearest the inside edge in each window. Generic turn labels keep the markers tied to the simulator geometry.
 - **Plot lateral position against lap distance.** Using the track direction for left and right makes the width trace meaningful even when the car yaws. Comparison can match the two cars by distance.
 - **Run single laps through the same replay tools.** The sandbox can simulate one setup and show its entry, apex, and exit without needing another run.
+- **Follow the car at track-width scale throughout the replay.** Lock the camera onto a turn by clicking its highlighted road surface or choosing it from the menu. This keeps the driven path and both track edges readable through the full lap.

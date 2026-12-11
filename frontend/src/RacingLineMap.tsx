@@ -5,6 +5,7 @@ import { formatSpeed } from "./speed";
 
 const width = 760;
 const height = 390;
+const followWidthM = 270;
 
 function svgPath(points: readonly Point[]) {
   return points.map(([x, y], index) => `${index ? "L" : "M"}${x.toFixed(2)} ${y.toFixed(2)}`).join(" ");
@@ -26,16 +27,25 @@ function closestSample(samples: readonly PathSample[], target: number, field: "d
   return before && target - before[field] <= after[field] - target ? before : after;
 }
 
-function viewport(corner: CornerWindow | undefined, project: (x: number, y: number) => Point) {
-  if (!corner) return { viewBox: `0 0 ${width} ${height}`, markerScale: 1 };
+function camera(centerX: number, centerY: number, boxWidth: number) {
+  const boxHeight = boxWidth * height / width;
+  const left = centerX - boxWidth / 2;
+  const top = centerY - boxHeight / 2;
+  return { left, top, right: left + boxWidth, bottom: top + boxHeight,
+    viewBox: `${left} ${top} ${boxWidth} ${boxHeight}`, markerScale: boxWidth / width };
+}
+
+function turnViewport(corner: CornerWindow, project: (x: number, y: number) => Point) {
   const { minX, maxX, minY, maxY } = corner.bounds;
   const [left, top] = project(minX, maxY);
   const [right, bottom] = project(maxX, minY);
   const boxWidth = Math.max(26, (right - left) * 1.12, (bottom - top) * 1.12 * width / height);
-  const boxHeight = boxWidth * height / width;
-  const x = (right + left - boxWidth) / 2;
-  const y = (bottom + top - boxHeight) / 2;
-  return { viewBox: `${x} ${y} ${boxWidth} ${boxHeight}`, markerScale: boxWidth / width };
+  return camera((left + right) / 2, (top + bottom) / 2, boxWidth);
+}
+
+function containsDistance(corner: CornerWindow, distance: number, trackLength: number) {
+  const wrap = (value: number) => ((value % trackLength) + trackLength) % trackLength;
+  return wrap(distance - corner.startDistanceM) <= wrap(corner.endDistanceM - corner.startDistanceM);
 }
 
 function OffsetChart({ primary, alternate, trackLength, current, corner, onDistance }: {
@@ -97,15 +107,19 @@ export function RacingLineMap({ replay, run, frame, otherRun, otherFrame, focus,
   onMatchDistance: (value: boolean) => void; onSeek: (time: number, source: RunKey) => void;
 }) {
   const [selection, setSelection] = useState("");
+  const [hoveredTurn, setHoveredTurn] = useState<number | null>(null);
   const analysis = useMemo(() => analyzeRacingLine(replay, { a: run, b: otherRun }), [replay, run, otherRun]);
   const corner = analysis.corners.find((value) => String(value.index) === selection);
   const activeRun = focus === "b" && otherRun ? otherRun : run;
+  const activeFrame = focus === "b" && otherFrame ? otherFrame : frame;
   const activeLine = analysis.lineByRun[focus] ?? analysis.lineByRun.a ?? [];
-  const current = closestSample(activeLine, (focus === "b" && otherFrame ? otherFrame : frame)[0], "timeS");
+  const current = closestSample(activeLine, activeFrame[0], "timeS");
+  const currentTurn = analysis.corners.find((turn) => containsDistance(turn, activeFrame[7], analysis.trackLengthM));
+  const displayedTurn = corner ?? currentTurn;
   const apex = corner?.apexByRun[focus];
-  const cornerSamples = corner?.samplesByRun[focus];
-  const exitReached = corner && (activeRun.outcome === "lap_complete" ||
-    (corner.startDistanceM < corner.endDistanceM && (activeLine.at(-1)?.distanceM ?? 0) >= corner.endDistanceM));
+  const cornerSamples = displayedTurn?.samplesByRun[focus];
+  const exitReached = displayedTurn && (activeRun.outcome === "lap_complete" ||
+    (displayedTurn.startDistanceM < displayedTurn.endDistanceM && (activeLine.at(-1)?.distanceM ?? 0) >= displayedTurn.endDistanceM));
   const mesh = useMemo(() => {
     const { outer, inner, gate } = replay.track;
     const xs = outer.map(([x]) => x);
@@ -118,13 +132,26 @@ export function RacingLineMap({ replay, run, frame, otherRun, otherFrame, focus,
     const project = (x: number, y: number): Point => [width / 2 + (x - (minX + maxX) / 2) * scale, height / 2 - (y - (minY + maxY) / 2) * scale];
     const path = (points: readonly Point[]) => svgPath(points.map(([x, y]) => project(x, y)));
     return {
-      project, course: `${path(outer)}Z ${path(inner)}Z`, gate: gate.line.map(([x, y]) => project(x, y)),
+      project, scale, course: `${path(outer)}Z ${path(inner)}Z`, gate: gate.line.map(([x, y]) => project(x, y)),
       a: path(run.frames.map(([, x, y]) => [x, y])), b: otherRun && path(otherRun.frames.map(([, x, y]) => [x, y])),
+      zones: analysis.corners.map((turn) => {
+        const { minX, maxX, minY, maxY } = turn.bounds;
+        const [left, top] = project(minX, maxY);
+        const [right, bottom] = project(maxX, minY);
+        return { turn, left, top, right, bottom, path: `${path(turn.surface)}Z` };
+      }),
     };
-  }, [replay, run, otherRun]);
-  const view = useMemo(() => viewport(corner, mesh.project), [corner, mesh]);
+  }, [replay, run, otherRun, analysis.corners]);
+  const followDistance = Math.max(8, Math.min(32, activeFrame[4] * 0.7));
+  const [cameraX, cameraY] = mesh.project(activeFrame[1] + followDistance * Math.cos(activeFrame[3]),
+    activeFrame[2] + followDistance * Math.sin(activeFrame[3]));
+  const view = corner ? turnViewport(corner, mesh.project) : camera(cameraX, cameraY, followWidthM * mesh.scale);
+  const visibleZones = mesh.zones.filter(({ left, top, right, bottom }) =>
+    right >= view.left && left <= view.right && bottom >= view.top && top <= view.bottom);
+  const caption = visibleZones.find(({ turn }) => turn.index === hoveredTurn)?.turn ?? displayedTurn;
   const selectCorner = (value: string) => {
     setSelection(value);
+    setHoveredTurn(null);
     const selected = analysis.corners.find(({ index }) => String(index) === value);
     const sample = selected?.apexByRun[focus] ?? selected?.samplesByRun[focus]?.[0];
     if (sample) onSeek(sample.timeS, focus);
@@ -136,7 +163,7 @@ export function RacingLineMap({ replay, run, frame, otherRun, otherFrame, focus,
     </g>;
   };
   const pathApex = (runKey: RunKey) => {
-    const sample = corner?.apexByRun[runKey];
+    const sample = displayedTurn?.apexByRun[runKey];
     if (!sample) return null;
     const [x, y] = mesh.project(sample.x, sample.y);
     const shift = runKey === "a" ? -13 : 19;
@@ -144,8 +171,7 @@ export function RacingLineMap({ replay, run, frame, otherRun, otherFrame, focus,
     return <g className={`line-apex${runKey === "b" ? " alternate" : ""}`}>
       {edge && <line x1={x} y1={y} x2={edge[0]} y2={edge[1]} className="line-apex-clearance" />}
       <g transform={`translate(${x} ${y}) scale(${view.markerScale})`}>
-        <circle r="9" />
-        <path d="M 0 -4 L 4 0 L 0 4 L -4 0 Z" />
+        <path d="M 0 -8 L 8 0 L 0 8 L -8 0 Z" />
         <text x="8" y={shift}>{otherRun ? `${runKey.toUpperCase()} apex` : "Apex"}</text>
       </g>
     </g>;
@@ -158,29 +184,35 @@ export function RacingLineMap({ replay, run, frame, otherRun, otherFrame, focus,
         {otherRun && <label className="line-sync"><input type="checkbox" checked={matchDistance} onChange={(event) => onMatchDistance(event.target.checked)} /> Match distance</label>}
         {analysis.corners.length > 0 && <label>View
           <select value={selection} onChange={(event) => selectCorner(event.target.value)}>
-            <option value="">Full lap</option>
+            <option value="">Follow lap</option>
             {analysis.corners.map(({ index, label, direction }) => <option key={index} value={String(index)}>{label} · {direction}</option>)}
           </select>
         </label>}
       </div>
       <div className="map line-map">
-        <svg viewBox={view.viewBox} role="img" aria-label={corner ? `${corner.label} driven line and apex markers` : `${replay.name} full driven lap and vehicle position`}>
+        <svg viewBox={view.viewBox} role="group" aria-label={corner ? `${corner.label} driven line and apex markers` : `${replay.name} lap close-up following the car`}>
           <path d={mesh.course} className="course" fillRule="evenodd" />
+          {visibleZones.map(({ turn, path }) => (
+            <path key={turn.index} className="line-turn-zone" d={path} fillRule="evenodd" role="button" tabIndex={0}
+              aria-label={`Zoom to ${turn.label} · ${turn.direction}`}
+              onPointerEnter={() => setHoveredTurn(turn.index)} onPointerLeave={() => setHoveredTurn(null)}
+              onFocus={() => setHoveredTurn(turn.index)} onBlur={() => setHoveredTurn(null)}
+              onClick={() => selectCorner(String(turn.index))} onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  selectCorner(String(turn.index));
+                }
+              }} />
+          ))}
           <path d={mesh.a} className="line-full" />
           {mesh.b && <path d={mesh.b} className="line-full alternate" />}
-          {!corner && <circle cx={(a[0] + b[0]) / 2} cy={(a[1] + b[1]) / 2} r="4.5" className="gate" />}
-          {!corner && analysis.corners.map(({ index, label, apex: [x, y] }) => {
-            const [screenX, screenY] = mesh.project(x, y);
-            return <circle key={index} cx={screenX} cy={screenY} r="4" className="line-turn-dot" onClick={() => selectCorner(String(index))}>
-              <title>{label}</title>
-            </circle>;
-          })}
-          {corner && <>
+          <line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} className="line-gate" />
+          {displayedTurn && <>
             {(exitReached ? ["entry", "exit"] : ["entry"]).map((point) => {
               const sample = point === "entry" ? cornerSamples?.[0] : cornerSamples?.at(-1);
-              const [x, y] = sample ? mesh.project(sample.x, sample.y) : mesh.project(...(point === "entry" ? corner.entry : corner.exit));
+              const [x, y] = sample ? mesh.project(sample.x, sample.y) : mesh.project(...(point === "entry" ? displayedTurn.entry : displayedTurn.exit));
               return <g key={point} className="line-endpoint" transform={`translate(${x} ${y}) scale(${view.markerScale})`}>
-                <circle r="3" /><text x="8" y="-8">{point}</text>
+                <path d="M -3 3 L 3 -3" /><text x="8" y="-8">{point}</text>
               </g>;
             })}
             {pathApex(focus === "b" ? "a" : "b")}{pathApex(focus)}
@@ -189,6 +221,7 @@ export function RacingLineMap({ replay, run, frame, otherRun, otherFrame, focus,
             {focus === "b" ? <>{marker(frame, "a")}{otherFrame && marker(otherFrame, "b")}</> : <>{otherFrame && marker(otherFrame, "b")}{marker(frame, "a")}</>}
           </g>
         </svg>
+        {caption && <div className="line-corner-caption">{caption.label} · {caption.direction}</div>}
         {lapDelta !== null && <div className={`map-delta${lapDelta < -0.0005 ? " ahead" : lapDelta > 0.0005 ? " behind" : ""}`} role="group" aria-label="Lap delta, run B versus run A">
           <span>Lap delta · B vs A</span>
           <strong>{Math.abs(lapDelta) < 0.0005 ? "0.000" : `${lapDelta > 0 ? "+" : "−"}${Math.abs(lapDelta).toFixed(3)}`}&nbsp;s</strong>

@@ -19,6 +19,17 @@ test("replay reference line follows recorded cars and yields corner windows on t
     assert.ok(Math.max(...samples.map((sample) => Math.abs(sample.lateralOffsetM))) < 10, `${name} reference should follow the recorded car`);
     assert.equal(samples.filter((sample) => sample.clearanceM < 0).length, 0, `${name} replay should stay inside the sampled edges`);
     for (const corner of analysis.corners) {
+      assert.ok(corner.surface.length >= 6, `${name} corners should expose a road-surface polygon`);
+      const half = corner.surface.length / 2;
+      assert.ok(half >= 3);
+      // Surface is one track edge entry-to-exit followed by the opposite edge in reverse.
+      const leftEdge = corner.surface.slice(0, half);
+      const rightEdge = corner.surface.slice(half).reverse();
+      assert.ok(leftEdge[0].every(Number.isFinite) && rightEdge[0].every(Number.isFinite));
+      assert.ok(Math.hypot(leftEdge[0][0] - rightEdge[0][0], leftEdge[0][1] - rightEdge[0][1]) > 2,
+        `${name} hover target should span the track at entry`);
+      assert.ok(Math.hypot(leftEdge.at(-1)[0] - rightEdge.at(-1)[0], leftEdge.at(-1)[1] - rightEdge.at(-1)[1]) > 2,
+        `${name} hover target should span the track at exit`);
       assert.ok(corner.samplesByRun.a.length > 0);
       assert.ok(corner.apexByRun.a.insideEdgePoint);
       assert.ok(corner.apexByRun.a.insideClearanceM >= 0);

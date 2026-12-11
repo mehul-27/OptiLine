@@ -28,6 +28,8 @@ export type CornerWindow = {
   entry: Point;
   apex: Point;
   exit: Point;
+  /** Track-surface polygon from left edge entry-to-exit and right edge exit-to-entry. */
+  surface: Point[];
   bounds: { minX: number; minY: number; maxX: number; maxY: number };
   apexByRun: Partial<Record<RunKey, PathSample>>;
   samplesByRun: Partial<Record<RunKey, PathSample[]>>;
@@ -215,6 +217,20 @@ export function analyzeRacingLine(
       return d <= span;
     });
     const geometry = relevantRefs.length ? relevantRefs : [referenceAt(refs, midpoint, length)];
+    // Use cross-sections from the track reference to make an exact road-width hit target.
+    // Candidate distances may extend beyond `length` when a corner crosses start/finish.
+    const span = candidate.end - candidate.start;
+    const surfaceDistances = [candidate.start,
+      ...refs.map((ref) => ({ distance: ref.s, offset: wrapDistance(ref.s - candidate.start, length) }))
+        .filter(({ offset }) => offset > 1e-6 && offset < span - 1e-6)
+        .sort((a, b) => a.offset - b.offset)
+        .map(({ distance }) => distance),
+      candidate.end];
+    const surfaceRefs = surfaceDistances.map((distanceM) => referenceAt(refs, distanceM, length));
+    const surface: Point[] = [
+      ...surfaceRefs.map((ref) => [ref.leftX, ref.leftY] as const),
+      ...surfaceRefs.slice().reverse().map((ref) => [ref.rightX, ref.rightY] as const),
+    ];
     const xs = geometry.flatMap((ref) => [ref.x, ref.leftX, ref.rightX]);
     const ys = geometry.flatMap((ref) => [ref.y, ref.leftY, ref.rightY]);
     const margin = Math.max(12, ...geometry.map((ref) => Math.max(ref.leftWidth, ref.rightWidth) * 1.6));
@@ -243,6 +259,7 @@ export function analyzeRacingLine(
       startDistanceM: wrapDistance(candidate.start, length), endDistanceM: wrapDistance(candidate.end, length),
       entry: interpolatePoint(refs, candidate.start, length), apex: interpolatePoint(refs, apexDistanceM, length),
       exit: interpolatePoint(refs, candidate.end, length),
+      surface,
       bounds: { minX: Math.min(...xs) - margin, minY: Math.min(...ys) - margin, maxX: Math.max(...xs) + margin, maxY: Math.max(...ys) + margin },
       apexByRun, samplesByRun,
     };
