@@ -156,3 +156,12 @@ The named-circuit benchmark decisions below describe the original hand-drawn fix
 - **Convert engine torque into drive force through the selected gear and final drive.** An illustrative torque curve and automatic shifts make acceleration depend on engine RPM. Both gear setups share the same engine, tyre settings, and aero defaults. [James, Anderson & Da Lio, *IEEE Access*, 2020](https://doi.org/10.1109/ACCESS.2020.2988592)
 - **Show gear, RPM, and shift points in the replay.** Compare when each run first reaches 80 km/h, its gear changes, and lap time on the same track and start.
 - **Vary only the final drive in the default Silverstone test.** Short (4.8) ran 275.490 s and Long (3.7) ran 275.610 s with standard drag, grip 0.70, High downforce, and the 115.2 km/h cap. From the shared rolling start, they reached 80 km/h in 6.15 s and 6.27 s.
+
+## First named car and setup views
+
+- **Start with the 2024 Mazda MX-5 Miata Sport 6MT.** Mazda publishes its curb mass, weight split, geometry, engine anchors, and gear ratios. A named preset gives future cars the same configuration structure. [Mazda specification deck](https://filecache.mediaroom.com/mr5mr_mazdausa2/223524/download/2024%20MX-5%20Spec%20Deck.pdf#page=10)
+- **Apply drive at the rear tyres and place ballast at the centre of gravity.** Point ballast preserves the stock static split and yaw inertia while changing acceleration, load transfer, and rolling resistance. Tyre, aero, inertia, and intermediate torque values use estimates.
+- **Default to Simple with a stock-versus-ballast comparison.** Advanced opens per-run setup controls and additional telemetry. Both views share the same settings and replay position.
+- **Use 35% of nominal grip for the Miata’s centreline speed targets.** At 40%, both setups ran wide late in the lap. The 35% setting lets the two setups complete a paired test at the same speed cap.
+- **Benchmark 0 and 75 kg of ballast on Silverstone.** With stock gearing, grip 0.70, downforce off, a 115.2 km/h cap, and seed `230000`, both finished. The laps took 298.382 s and 298.504 s, with 4.73 s and 4.72 s to reach 80 km/h from the shared rolling start.
+- **Plan car-specific racing-line comparison as a later milestone.** Give each car its own optimized path and overlay synchronized corner entry, apex, and exit data so players can see where and why the paths diverge.

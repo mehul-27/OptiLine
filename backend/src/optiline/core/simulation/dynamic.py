@@ -311,6 +311,7 @@ def _wheel_demands(
     control: VehicleControl,
     config: DynamicVehicleConfig,
     double_track: DoubleTrackConfig,
+    powertrain_config: PowertrainConfig | None,
 ) -> tuple[tuple[float, float, float, float, bool], ...]:
     """Return local force requests and CG moments arms in FL,FR,RL,RR order."""
     demands: list[tuple[float, float, float, float, bool]] = []
@@ -332,7 +333,19 @@ def _wheel_demands(
             lateral = cornering_stiffness * (
                 (control.steering_angle_rad - slip) if front else -slip
             )
-            longitudinal = config.mass_kg * control.longitudinal_acceleration_mps2 / 4.0
+            rear_drive_fraction = (
+                powertrain_config.drive_force_rear_fraction
+                if powertrain_config is not None
+                else 0.5
+            )
+            wheel_force_fraction = (
+                (rear_drive_fraction / 2.0 if not front else (1.0 - rear_drive_fraction) / 2.0)
+                if control.longitudinal_acceleration_mps2 > 0.0
+                else 0.25
+            )
+            longitudinal = (
+                config.mass_kg * control.longitudinal_acceleration_mps2 * wheel_force_fraction
+            )
             demands.append((longitudinal, lateral, x_from_cg, y_side, front))
     return tuple(demands)
 
@@ -344,6 +357,7 @@ def _four_wheel_quantities(
     tyre_grip: TyreGripConfig,
     double_track: DoubleTrackConfig,
     downforce: DownforceConfig | None,
+    powertrain_config: PowertrainConfig | None = None,
 ) -> tuple[
     tuple[float, float, float, float],
     tuple[tuple[float, float, float, float], ...],
@@ -370,6 +384,7 @@ def _four_wheel_quantities(
         control,
         config,
         double_track,
+        powertrain_config,
     )
 
     def clipped_forces(
@@ -442,6 +457,7 @@ def wheel_normal_loads(
     tyre_grip: TyreGripConfig,
     downforce: DownforceConfig | None = None,
     double_track: DoubleTrackConfig | None = None,
+    powertrain_config: PowertrainConfig | None = None,
 ) -> tuple[float, float, float, float]:
     """Return wheel normal loads [FL, FR, RL, RR] in N."""
     if double_track is None:
@@ -453,6 +469,7 @@ def wheel_normal_loads(
         tyre_grip,
         double_track,
         downforce,
+        powertrain_config,
     )[0]
 
 
@@ -463,6 +480,7 @@ def wheel_tyre_utilization(
     tyre_grip: TyreGripConfig,
     downforce: DownforceConfig | None,
     double_track: DoubleTrackConfig,
+    powertrain_config: PowertrainConfig | None = None,
 ) -> tuple[float, float, float, float]:
     """Return per-wheel friction-circle use [FL, FR, RL, RR], in [0, 1]."""
     forces = _four_wheel_quantities(
@@ -472,6 +490,7 @@ def wheel_tyre_utilization(
         tyre_grip,
         double_track,
         downforce,
+        powertrain_config,
     )[1]
     return (forces[0][3], forces[1][3], forces[2][3], forces[3][3])
 
@@ -656,6 +675,7 @@ def _four_wheel_derivative_values(
     tyre_grip: TyreGripConfig,
     downforce: DownforceConfig | None,
     double_track: DoubleTrackConfig,
+    powertrain_config: PowertrainConfig | None,
     road_load: RoadLoadConfig | None,
 ) -> _Derivative:
     loads, forces = _four_wheel_quantities(
@@ -672,6 +692,7 @@ def _four_wheel_derivative_values(
         tyre_grip,
         double_track,
         downforce,
+        powertrain_config,
     )
     del loads
     longitudinal_force = sum(force[0] for force in forces)
@@ -891,6 +912,7 @@ def _rk4_step(
     tyre_grip: TyreGripConfig | None = None,
     downforce: DownforceConfig | None = None,
     double_track: DoubleTrackConfig | None = None,
+    powertrain_config: PowertrainConfig | None = None,
     road_load: RoadLoadConfig | None = None,
 ) -> DynamicVehicleState:
     initial = _vector_from_state(state)
@@ -921,6 +943,7 @@ def _rk4_step(
                 tyre_grip,
                 downforce,
                 double_track,
+                powertrain_config,
                 road_load,
             )
         return _grip_derivative_values(
@@ -996,6 +1019,7 @@ def step_dynamic_bicycle(
     tyre_grip: TyreGripConfig | None = None,
     downforce: DownforceConfig | None = None,
     double_track: DoubleTrackConfig | None = None,
+    powertrain_config: PowertrainConfig | None = None,
     road_load: RoadLoadConfig | None = None,
 ) -> DynamicVehicleState:
     """Advance the dynamic model by one configured fixed step."""
@@ -1038,6 +1062,7 @@ def step_dynamic_bicycle(
                 tyre_grip=tyre_grip,
                 downforce=downforce,
                 double_track=double_track,
+                powertrain_config=powertrain_config,
                 road_load=road_load,
             )
     elif simulation_config.integration_method == "semi_implicit_euler":
@@ -1079,6 +1104,7 @@ def run_dynamic_steps(
     tyre_grip: TyreGripConfig | None = None,
     downforce: DownforceConfig | None = None,
     double_track: DoubleTrackConfig | None = None,
+    powertrain_config: PowertrainConfig | None = None,
     road_load: RoadLoadConfig | None = None,
 ) -> tuple[DynamicVehicleState, ...]:
     """Run a fixed-step dynamic sequence and return every state."""
@@ -1094,6 +1120,7 @@ def run_dynamic_steps(
             tyre_grip=tyre_grip,
             downforce=downforce,
             double_track=double_track,
+            powertrain_config=powertrain_config,
             road_load=road_load,
         )
         states.append(state)
@@ -1134,6 +1161,7 @@ def step_dynamic_bicycle_powertrain(
         tyre_grip=tyre_grip,
         downforce=downforce,
         double_track=double_track,
+        powertrain_config=powertrain_config,
         road_load=road_load,
     )
     return next_state, next_powertrain_state, telemetry

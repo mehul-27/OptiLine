@@ -1,0 +1,40 @@
+export type VehicleProfileData = {
+  schemaVersion: number;
+  name: string;
+  peakPowerKw: number;
+  sourceUrl?: string;
+  dynamicVehicle: { massKg: number };
+  gripConfig: { frontStaticLoadFraction: number };
+};
+
+export function powerToWeight(powerKw: number, massKg: number): string {
+  return `${(1000 * powerKw / massKg).toFixed(1)}\u00a0kW/t`;
+}
+
+export function VehicleProfile({ car }: { car: VehicleProfileData }) {
+  const mass = Math.round(car.dynamicVehicle.massKg);
+  const frontPercent = Math.round(100 * car.gripConfig.frontStaticLoadFraction);
+  return (
+    <section className="vehicle-profile" aria-labelledby="vehicle-name">
+      <header>
+        <div><span className="vehicle-kicker">Silverstone test car</span><h2 id="vehicle-name">{car.name}</h2></div>
+        {car.sourceUrl && <a href={car.sourceUrl} target="_blank" rel="noreferrer">Mazda specifications ↗</a>}
+      </header>
+      <dl className="vehicle-facts">
+        <div><dt>Curb mass</dt><dd>{mass.toLocaleString("en-US")}&nbsp;kg</dd></div>
+        <div><dt>Peak engine power</dt><dd>{Math.round(car.peakPowerKw)}&nbsp;kW</dd></div>
+        <div><dt>Static weight split</dt><dd>{frontPercent}% front · {100 - frontPercent}% rear</dd></div>
+      </dl>
+      <details className="mass-explainer">
+        <summary>How mass affects a lap</summary>
+        <ul>
+          <li><strong>Acceleration</strong> The same engine has less power per tonne with ballast.</li>
+          <li><strong>Braking</strong> At the same speed, a heavier car carries more energy. In this model stopping also depends on tyre grip and the brake limit.</li>
+          <li><strong>Cornering</strong> A heavier car needs more sideways force to take the same corner at the same speed. More load shifts to the outside tyres.</li>
+          <li><strong>Aero and rolling resistance</strong> The same downforce is a smaller share of a heavier car’s weight. Rolling resistance force rises with mass.</li>
+        </ul>
+        <p>The model adds ballast at the centre of gravity, keeping the static front/rear percentage and yaw inertia fixed. It uses Mazda’s published specifications with estimated tyre, aero, inertia, and torque-curve inputs. The simulated driver shifts automatically.</p>
+      </details>
+    </section>
+  );
+}

@@ -194,25 +194,47 @@ meter::-moz-meter-bar { background: var(--signal); }
   font: 500 10px var(--mono); text-transform: uppercase; letter-spacing: .08em; color: var(--muted);
 }
 
+.vehicle-profile { margin-top: 16px; padding: 16px; background: var(--paper-dark); border-block: 1px solid var(--ink); }
+.vehicle-profile header { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 8px 16px; }
+.vehicle-profile h2 { font-size: clamp(23px, 3vw, 38px); }
+.vehicle-kicker, .vehicle-facts dt { color: var(--muted); font: 600 10px/1.4 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+.vehicle-profile a { color: var(--red-dark); font-size: 12px; text-underline-offset: 3px; }
+.vehicle-facts { display: flex; flex-wrap: wrap; gap: 12px clamp(18px, 5vw, 64px); margin: 14px 0; }
+.vehicle-facts dd { margin: 3px 0 0; font: 700 14px/1.3 var(--mono); }
+.mass-explainer { border-top: 1px solid var(--rule); padding-top: 9px; font-size: 13px; line-height: 1.45; }
+.mass-explainer summary { width: fit-content; cursor: pointer; font-weight: 700; }
+.mass-explainer ul { padding-left: 18px; }
+.mass-explainer p { color: var(--muted); }
+.vehicle-loading button { margin-top: 8px; }
 .sandbox-actions { display: flex; gap: 8px; }
 .sandbox-controls, .setup-hints {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px;
 }
 .sandbox-controls { margin-block: 16px; }
-.setup-hints, .sandbox-actions { grid-column: 1 / -1; }
+.setup-hints, .sandbox-actions, .view-modes { grid-column: 1 / -1; }
+.view-modes { display: flex; }
+.view-modes button { min-height: 38px; padding: 6px 16px; color: var(--ink); background: var(--paper); border: 1px solid var(--ink); font: 700 12px var(--mono); }
+.view-modes button + button { border-left: 0; }
+.view-modes button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+.setup-summary { min-width: 0; padding: 10px 12px; border: 1px solid var(--rule); border-left: 4px solid var(--red-dark); }
+.setup-summary.alternate { border-left-color: #326989; }
+.setup-summary h2 { font: 700 14px var(--mono); letter-spacing: 0; }
+.setup-summary h2 span, .setup-summary p span, .setup-summary small { color: var(--muted); font: 500 11px/1.35 var(--mono); }
+.setup-summary p { margin-block: 4px; font: 700 20px var(--mono); }
+.comparison-note { color: var(--muted); margin-bottom: 7px; font: 500 12px var(--mono); }
 .setup-hints { grid-template-columns: repeat(4, minmax(0, 1fr)); background: var(--paper-dark); padding: 11px 14px; border-block: 1px solid var(--rule); }
 .setup-hints p { color: var(--muted); font-size: 13px; line-height: 1.45; }
 .setup-hints strong { color: var(--ink); margin-right: 4px; }
 .setup-controls {
-  display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px;
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px;
   min-width: 0; margin: 0; padding: 8px 12px 12px; border: 1px solid var(--rule);
   border-left: 4px solid var(--red-dark);
 }
 .setup-controls.alternate { border-left-color: #326989; }
 .setup-controls legend { padding-inline: 5px; font: 700 13px var(--mono); }
-.setup-controls label { grid-column: span 2; }
-.setup-controls label:nth-last-child(-n+2) { grid-column: span 3; }
 .setup-controls select { width: 100%; padding-right: 16px; }
+.setup-controls input[type="range"] { width: 100%; min-height: 30px; margin: 0; accent-color: var(--red-dark); }
+.setup-controls.alternate input[type="range"] { accent-color: #326989; }
 .run-button, .cancel-run {
   min-height: 38px; border: 1px solid var(--ink); background: var(--paper);
   padding: 7px 14px; color: var(--ink); font: 700 11px var(--mono); text-transform: uppercase;
@@ -244,8 +266,6 @@ meter::-moz-meter-bar { background: var(--signal); }
 @media (max-width: 1050px) {
   .setup-hints { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .setup-controls { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); }
-  .setup-controls label, .setup-controls label:nth-last-child(-n+2) { grid-column: auto; }
-  .setup-controls label:last-child { grid-column: 1 / -1; }
 }
 
 @media (max-width: 800px) {

@@ -1,0 +1,222 @@
+"""Versioned named vehicle data and centered ballast transformations."""
+
+from __future__ import annotations
+
+import math
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
+
+from optiline.core.vehicle.double_track import DoubleTrackConfig
+from optiline.core.vehicle.downforce import DownforceConfig
+from optiline.core.vehicle.dynamic_config import DynamicVehicleConfig
+from optiline.core.vehicle.powertrain import PowertrainConfig
+from optiline.core.vehicle.road_load import RoadLoadConfig
+from optiline.core.vehicle.tyre_grip import TyreGripConfig
+
+VEHICLE_PRESET_SCHEMA_VERSION = 1
+MAZDA_MX5_2024_SPORT_ID = "mazda-mx5-2024-sport"
+MAZDA_SPEC_SOURCE_URL = (
+    "https://filecache.mediaroom.com/mr5mr_mazdausa2/223524/download/"
+    "2024%20MX-5%20Spec%20Deck.pdf#page=10"
+)
+
+
+class NamedVehiclePreset(BaseModel):
+    """A measured-spec anchored vehicle preset with explicit estimates."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, populate_by_name=True)
+
+    schema_version: StrictInt = Field(alias="schemaVersion")
+    car_id: str = Field(alias="carId", min_length=1)
+    name: str = Field(min_length=1)
+    year: StrictInt
+    trim: str = Field(min_length=1)
+    source_url: str = Field(alias="sourceUrl", min_length=1)
+    published_specs: dict[str, Any] = Field(alias="publishedSpecs")
+    estimated_assumptions: dict[str, Any] = Field(alias="estimatedAssumptions")
+    dynamic_vehicle: DynamicVehicleConfig = Field(alias="dynamicVehicle")
+    grip_config: TyreGripConfig = Field(alias="gripConfig")
+    downforce_config: DownforceConfig = Field(alias="downforceConfig")
+    double_track_config: DoubleTrackConfig = Field(alias="doubleTrackConfig")
+    powertrain_config: dict[str, Any] = Field(alias="powertrainConfig")
+    road_load_config: RoadLoadConfig = Field(alias="roadLoadConfig")
+    drive_force_rear_fraction: float = Field(
+        alias="driveForceRearFraction",
+        ge=0.0,
+        le=1.0,
+        allow_inf_nan=False,
+    )
+    peak_power_kw: float = Field(alias="peakPowerKw", gt=0.0, allow_inf_nan=False)
+    default_grip_mu: float = Field(alias="defaultGripMu", gt=0.0, allow_inf_nan=False)
+    grip_planner_reserve_fraction: float = Field(
+        alias="gripPlannerReserveFraction",
+        gt=0.0,
+        le=1.0,
+        allow_inf_nan=False,
+    )
+    stock_gear_setup_id: str = Field(alias="stockGearSetupId", min_length=1)
+
+    @model_validator(mode="after")
+    def validate_preset(self) -> NamedVehiclePreset:
+        if self.schema_version != VEHICLE_PRESET_SCHEMA_VERSION:
+            raise ValueError(f"unsupported vehicle preset schemaVersion: {self.schema_version}")
+        if self.grip_config.mu != self.default_grip_mu:
+            raise ValueError("gripConfig.mu must match defaultGripMu")
+        if self.double_track_config.schema_version != 1:
+            raise ValueError("unsupported doubleTrackConfig version")
+        if not math.isclose(
+            self.drive_force_rear_fraction,
+            float(self.powertrain_config.get("driveForceRearFraction", -1.0)),
+        ):
+            raise ValueError("driveForceRearFraction must match powertrainConfig")
+        setup_ids = self.powertrain_config.get("finalDriveBySetup", {})
+        if not isinstance(setup_ids, dict) or self.stock_gear_setup_id not in setup_ids:
+            raise ValueError("stockGearSetupId must be present in finalDriveBySetup")
+        return self
+
+    def powertrain_for_setup(self, setup_id: str) -> PowertrainConfig:
+        """Return a validated powertrain config with one named final drive."""
+        final_drive_by_setup = self.powertrain_config.get("finalDriveBySetup")
+        if not isinstance(final_drive_by_setup, dict) or setup_id not in final_drive_by_setup:
+            raise ValueError(f"unknown powertrain setup: {setup_id}")
+        values = {
+            key: value
+            for key, value in self.powertrain_config.items()
+            if key != "finalDriveBySetup"
+        }
+        values["finalDriveRatio"] = final_drive_by_setup[setup_id]
+        return PowertrainConfig.model_validate(values)
+
+
+MAZDA_MX5_2024_SPORT = NamedVehiclePreset.model_validate(
+    {
+        "schemaVersion": 1,
+        "carId": MAZDA_MX5_2024_SPORT_ID,
+        "name": "2024 Mazda MX-5 Miata Sport 6MT",
+        "year": 2024,
+        "trim": "Sport 6MT soft top",
+        "sourceUrl": MAZDA_SPEC_SOURCE_URL,
+        "publishedSpecs": {
+            "curbWeightLb": 2368.0,
+            "curbMassKg": 2368.0 * 0.45359237,
+            "frontWeightDistributionFraction": 0.52,
+            "rearWeightDistributionFraction": 0.48,
+            "peakPowerHp": 181.0,
+            "peakPowerRpm": 7000.0,
+            "peakTorqueLbFt": 151.0,
+            "peakTorqueRpm": 4000.0,
+            "redlineRpm": 7500.0,
+            "gearRatios": [5.087, 2.991, 2.035, 1.594, 1.286, 1.0],
+            "stockFinalDriveRatio": 2.866,
+            "wheelbaseIn": 90.9,
+            "frontTrackIn": 58.9,
+            "rearTrackIn": 59.17,
+            "tireSize": "P195/50R16",
+            "driveLayout": "front-engine rear-wheel drive",
+        },
+        "estimatedAssumptions": {
+            "yawInertiaKgM2": 1200.0,
+            "frontCorneringStiffnessNPerRad": 80000.0,
+            "rearCorneringStiffnessNPerRad": 80000.0,
+            "centerOfGravityHeightM": 0.45,
+            "frontRollDistribution": 0.55,
+            "drivelineEfficiency": 0.90,
+            "aeroDragCoefficient": 0.34,
+            "frontalAreaM2": 1.82,
+            "rollingResistanceCoefficient": 0.012,
+            "torqueCurveInterpolation": (
+                "Linear segments; 151 lb-ft at 4000 rpm is a published anchor, "
+                "184.13 Nm at 7000 rpm is derived from published 181 hp, "
+                "and remaining torque points are illustrative estimates."
+            ),
+            "centerBallast": (
+                "Added as a point mass at the existing CG; it leaves yaw inertia, "
+                "CG location, axle distances and static distribution unchanged."
+            ),
+        },
+        "dynamicVehicle": {
+            "schema_version": 1,
+            "name": "2024 Mazda MX-5 Miata Sport 6MT (illustrative model)",
+            "model_type": "dynamic_single_track",
+            "mass_kg": 2368.0 * 0.45359237,
+            "yaw_inertia_kg_m2": 1200.0,
+            "front_axle_distance_m": 0.48 * 90.9 * 0.0254,
+            "rear_axle_distance_m": 0.52 * 90.9 * 0.0254,
+            "front_cornering_stiffness_n_per_rad": 80000.0,
+            "rear_cornering_stiffness_n_per_rad": 80000.0,
+            "max_steering_angle_rad": 0.55,
+            "max_acceleration_mps2": 8.0,
+            "max_braking_mps2": 6.0,
+            "max_speed_mps": 32.0,
+            "low_speed_transition_start_mps": 2.0,
+            "low_speed_transition_end_mps": 4.0,
+        },
+        "gripConfig": {
+            "schemaVersion": 1,
+            "mu": 0.70,
+            "gravityMps2": 9.80665,
+            "frontStaticLoadFraction": 0.52,
+            "centerOfGravityHeightM": 0.45,
+        },
+        "downforceConfig": {
+            "schemaVersion": 1,
+            "coefficientAreaM2": 0.0,
+            "frontBalance": 0.40,
+            "airDensityKgM3": 1.225,
+        },
+        "doubleTrackConfig": {
+            "schemaVersion": 1,
+            "frontTrackWidthM": 58.9 * 0.0254,
+            "rearTrackWidthM": 59.17 * 0.0254,
+            "frontRollDistribution": 0.55,
+        },
+        "powertrainConfig": {
+            "schemaVersion": 1,
+            "wheelRadiusM": 0.3007,
+            "drivelineEfficiency": 0.90,
+            "driveForceRearFraction": 1.0,
+            "idleRpm": 1000.0,
+            "shiftUpRpm": 7200.0,
+            "shiftDownRpm": 3300.0,
+            "gearRatios": [5.087, 2.991, 2.035, 1.594, 1.286, 1.0],
+            "finalDriveBySetup": {"short": 3.3, "long": 2.866},
+            "torqueCurve": [
+                {"rpm": 1000.0, "torqueNm": 140.0},
+                {"rpm": 2000.0, "torqueNm": 180.0},
+                {"rpm": 3000.0, "torqueNm": 198.0},
+                {"rpm": 4000.0, "torqueNm": 151.0 * 1.3558179483314},
+                {"rpm": 5000.0, "torqueNm": 200.0},
+                {"rpm": 6000.0, "torqueNm": 190.0},
+                {"rpm": 7000.0, "torqueNm": 184.1263675304113},
+                {"rpm": 7500.0, "torqueNm": 172.0},
+            ],
+        },
+        "roadLoadConfig": {
+            "schemaVersion": 1,
+            "massKg": 2368.0 * 0.45359237,
+            "gravityMps2": 9.80665,
+            "airDensityKgM3": 1.225,
+            "dragCoefficient": 0.34,
+            "frontalAreaM2": 1.82,
+            "rollingResistanceCoefficient": 0.012,
+        },
+        "driveForceRearFraction": 1.0,
+        "peakPowerKw": 181.0 * 0.745699872,
+        "defaultGripMu": 0.70,
+        "gripPlannerReserveFraction": 0.35,
+        "stockGearSetupId": "long",
+    },
+)
+
+
+def add_center_ballast(vehicle: DynamicVehicleConfig, ballast_kg: float) -> DynamicVehicleConfig:
+    """Add centered mass without moving CG or changing static axle distribution."""
+    if not math.isfinite(ballast_kg) or ballast_kg < 0.0:
+        raise ValueError("ballast_kg must be finite and non-negative")
+    total_mass = vehicle.mass_kg + ballast_kg
+    return vehicle.model_copy(
+        update={
+            "mass_kg": total_mass,
+        },
+    )

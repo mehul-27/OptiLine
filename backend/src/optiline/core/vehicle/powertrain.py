@@ -37,6 +37,13 @@ class PowertrainConfig(BaseModel):
         allow_inf_nan=False,
     )
     final_drive_ratio: float = Field(alias="finalDriveRatio", gt=0.0, allow_inf_nan=False)
+    drive_force_rear_fraction: float = Field(
+        default=0.5,
+        alias="driveForceRearFraction",
+        ge=0.0,
+        le=1.0,
+        allow_inf_nan=False,
+    )
     idle_rpm: float = Field(alias="idleRpm", gt=0.0, allow_inf_nan=False)
     shift_up_rpm: float = Field(alias="shiftUpRpm", gt=0.0, allow_inf_nan=False)
     shift_down_rpm: float = Field(alias="shiftDownRpm", gt=0.0, allow_inf_nan=False)

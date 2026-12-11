@@ -7,6 +7,7 @@ export interface PowertrainConfig {
   idleRpm: number;
   shiftUpRpm: number;
   shiftDownRpm: number;
+  driveForceRearFraction?: number;
   torqueCurve: { rpm: number; torqueNm: number }[];
   gearRatios: number[];
   finalDriveBySetup: Record<GearSetupId, number>;
@@ -107,6 +108,8 @@ export function validatePowertrainConfig(value: PowertrainConfig): void {
   const positive = [value.wheelRadiusM, value.drivelineEfficiency, value.idleRpm, value.shiftUpRpm, value.shiftDownRpm];
   if (positive.some((entry) => !Number.isFinite(entry) || entry <= 0)
     || value.drivelineEfficiency > 1
+    || (value.driveForceRearFraction !== undefined
+      && (!Number.isFinite(value.driveForceRearFraction) || value.driveForceRearFraction < 0 || value.driveForceRearFraction > 1))
     || value.shiftDownRpm >= value.shiftUpRpm
     || value.torqueCurve.length < 2
     || value.gearRatios.length < 1

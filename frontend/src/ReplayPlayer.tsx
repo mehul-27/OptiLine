@@ -245,7 +245,9 @@ function TransportIcon({ kind }: { kind: "rewind" | "stop" | "play" | "pause" })
   return <svg viewBox="0 0 24 24" aria-hidden="true"><path d={icons[kind]} fill="currentColor" /></svg>;
 }
 
-export function ReplayPlayer({ replay, run, comparison }: { replay: Replay; run: Run; comparison?: Run }) {
+export function ReplayPlayer({ replay, run, comparison, compact = false }: {
+  replay: Replay; run: Run; comparison?: Run; compact?: boolean;
+}) {
   const [rate, setRate] = useState(10);
   const [focus, setFocus] = useState("a");
   const duration = Math.max(run.frames.at(-1)![0], comparison?.frames.at(-1)?.[0] ?? 0);
@@ -292,7 +294,7 @@ export function ReplayPlayer({ replay, run, comparison }: { replay: Replay; run:
             <div className="stats">
               <div><span>Speed</span><strong>{Math.round(frame[4] * 3.6)} <small>km/h</small></strong></div>
               <div><span>Distance</span><strong>{distance.toFixed(2)} <small>km</small></strong></div>
-              {frame[20] !== undefined && frame[21] !== undefined && <>
+              {!compact && frame[20] !== undefined && frame[21] !== undefined && <>
                 <div><span>Gear</span><strong>{frame[20]}</strong></div>
                 <div><span>Engine speed</span><strong>{Math.round(frame[21]).toLocaleString("en-US")} <small>RPM</small></strong></div>
               </>}
@@ -304,14 +306,16 @@ export function ReplayPlayer({ replay, run, comparison }: { replay: Replay; run:
             </div>
             {coastingAtCap && <p className="pedal-note">At the speed cap · zero pedal input</p>}
             {holdingCap && <p className="pedal-note">Holding the speed cap with throttle</p>}
-            {frame[9] !== undefined && frame[10] !== undefined && frame[11] !== undefined && (
+            {!compact && frame[9] !== undefined && frame[10] !== undefined && frame[11] !== undefined && (
               <AxleLoads front={frame[9]} rear={frame[10]} downforce={frame[11]} />
             )}
-            {frame[12] !== undefined && frame[13] !== undefined && frame[14] !== undefined && frame[15] !== undefined && (
+            {!compact && frame[12] !== undefined && frame[13] !== undefined && frame[14] !== undefined && frame[15] !== undefined && (
               <WheelLoads loads={[frame[12], frame[13], frame[14], frame[15]]} grips={[frame[16], frame[17], frame[18], frame[19]]} />
             )}
-            <SpeedTrace run={activeRun} time={time} duration={duration} />
-            <CommandTrace frames={activeRun.frames} time={time} duration={duration} />
+            {!compact && <>
+              <SpeedTrace run={activeRun} time={time} duration={duration} />
+              <CommandTrace frames={activeRun.frames} time={time} duration={duration} />
+            </>}
             <div className="replay-status" role="status">
               <span>{finished ? outcome : playing ? "Playing" : time === 0 ? "Ready" : "Paused"}</span>
               {finished && activeRun.lapTime !== null && <strong>{activeRun.lapTime.toFixed(3)} s</strong>}

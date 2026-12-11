@@ -35,6 +35,11 @@ from optiline.core.vehicle.powertrain import (
     PowertrainState,
     advance_powertrain,
 )
+from optiline.core.vehicle.presets import (
+    MAZDA_MX5_2024_SPORT,
+    NamedVehiclePreset,
+    add_center_ballast,
+)
 from optiline.core.vehicle.road_load import (
     ROAD_LOAD_PRESET_SCHEMA_VERSION,
     ROAD_LOAD_PRESETS,
@@ -79,6 +84,7 @@ POWERTRAIN_VALUES: dict[str, Any] = {
     "shiftUpRpm": 6200.0,
     "shiftDownRpm": 3300.0,
     "gearRatios": [3.0, 1.9, 1.35, 1.05],
+    "driveForceRearFraction": 0.5,
     "torqueCurve": [
         {"rpm": 1000.0, "torqueNm": 50.0},
         {"rpm": 2000.0, "torqueNm": 65.0},
@@ -175,6 +181,30 @@ def _dynamic_vehicle_json(vehicle: DynamicVehicleConfig) -> dict[str, Any]:
         "maxSpeedMps": vehicle.max_speed_mps,
         "lowSpeedTransitionStartMps": vehicle.low_speed_transition_start_mps,
         "lowSpeedTransitionEndMps": vehicle.low_speed_transition_end_mps,
+    }
+
+
+def _vehicle_preset_json(preset: NamedVehiclePreset) -> dict[str, Any]:
+    return {
+        "schemaVersion": preset.schema_version,
+        "carId": preset.car_id,
+        "name": preset.name,
+        "year": preset.year,
+        "trim": preset.trim,
+        "sourceUrl": preset.source_url,
+        "publishedSpecs": preset.published_specs,
+        "estimatedAssumptions": preset.estimated_assumptions,
+        "dynamicVehicle": _dynamic_vehicle_json(preset.dynamic_vehicle),
+        "gripConfig": preset.grip_config.model_dump(mode="json", by_alias=True),
+        "downforceConfig": preset.downforce_config.model_dump(mode="json", by_alias=True),
+        "doubleTrackConfig": preset.double_track_config.model_dump(mode="json", by_alias=True),
+        "powertrainConfig": preset.powertrain_config,
+        "roadLoadConfig": preset.road_load_config.model_dump(mode="json", by_alias=True),
+        "driveForceRearFraction": preset.drive_force_rear_fraction,
+        "peakPowerKw": preset.peak_power_kw,
+        "defaultGripMu": preset.default_grip_mu,
+        "gripPlannerReserveFraction": preset.grip_planner_reserve_fraction,
+        "stockGearSetupId": preset.stock_gear_setup_id,
     }
 
 
@@ -330,6 +360,9 @@ def _dynamic_grip_rollout(
     double_track: DoubleTrackConfig | None = None,
     powertrain_config: PowertrainConfig | None = None,
     setup_id: str = "standard",
+    car_id: str | None = None,
+    ballast_kg: float | None = None,
+    planner_reserve_fraction: float = GRIP_PLANNER_RESERVE,
 ) -> dict[str, Any]:
     sim = DynamicSimulationConfig(dt_s=DT_S, integration_method="rk4")
     kinematic_vehicle = VehicleConfig(
@@ -364,7 +397,7 @@ def _dynamic_grip_rollout(
         vehicle,
         tyre_grip,
         road_load=road_load,
-        reserve_fraction=GRIP_PLANNER_RESERVE,
+        reserve_fraction=planner_reserve_fraction,
         downforce=downforce,
     )
     powertrain_state = PowertrainState() if powertrain_config is not None else None
@@ -390,6 +423,7 @@ def _dynamic_grip_rollout(
             tyre_grip,
             downforce,
             double_track,
+            powertrain_config,
         )
         if double_track is not None
         else None
@@ -429,6 +463,7 @@ def _dynamic_grip_rollout(
                         tyre_grip,
                         downforce,
                         double_track,
+                        powertrain_config,
                     )
                 ]
                 if double_track is not None
@@ -500,6 +535,7 @@ def _dynamic_grip_rollout(
                 tyre_grip,
                 downforce,
                 double_track,
+                powertrain_config,
             )
             interval_utilization = max(wheel_utils)
             wheel_loads = wheel_normal_loads(
@@ -509,6 +545,7 @@ def _dynamic_grip_rollout(
                 tyre_grip,
                 downforce,
                 double_track,
+                powertrain_config,
             )
         peak_utilization = max(peak_utilization, interval_utilization)
         if double_track is None:
@@ -603,7 +640,7 @@ def _dynamic_grip_rollout(
             first_braking_limit_step = steps
         terminated = geometry_step.termination is not None
 
-    return {
+    result = {
         "setupId": setup_id,
         "mu": tyre_grip.mu,
         "downforceCoefficientAreaM2": downforce.coefficient_area_m2 if downforce else None,
@@ -621,10 +658,15 @@ def _dynamic_grip_rollout(
         "peakDownforceN": peak_downforce_n,
         "peakAbsLoadTransferN": peak_transfer_n,
         "firstBrakingLimitStep": first_braking_limit_step,
-        "plannerReserveFraction": GRIP_PLANNER_RESERVE,
+        "plannerReserveFraction": planner_reserve_fraction,
         "plannerLapTimeS": controller.profile.lap_time_s,
         "snapshots": snapshots,
     }
+    if car_id is not None:
+        result["carId"] = car_id
+    if ballast_kg is not None:
+        result["ballastKg"] = ballast_kg
+    return result
 
 
 def export(output_path: Path) -> dict[str, Any]:
@@ -771,6 +813,45 @@ def export(output_path: Path) -> dict[str, Any]:
             flush=True,
         )
 
+    mazda = MAZDA_MX5_2024_SPORT
+    mazda_grip = mazda.grip_config
+    mazda_powertrain = mazda.powertrain_for_setup(mazda.stock_gear_setup_id)
+    mazda_runs: dict[str, Any] = {}
+    for ballast_kg, run_id in ((0.0, "stock"), (75.0, "ballast_75kg")):
+        mazda_vehicle = add_center_ballast(mazda.dynamic_vehicle, ballast_kg)
+        run = _dynamic_grip_rollout(
+            track,
+            mazda_vehicle,
+            mazda_grip,
+            mazda.road_load_config,
+            mazda.downforce_config,
+            mazda.double_track_config,
+            powertrain_config=mazda_powertrain,
+            setup_id=mazda.stock_gear_setup_id,
+            car_id=mazda.car_id,
+            ballast_kg=ballast_kg,
+            planner_reserve_fraction=mazda.grip_planner_reserve_fraction,
+        )
+        if run["termination"] != "lap_complete":
+            raise RuntimeError(
+                f"Mazda {run_id} run ended as {run['termination']} "
+                f"at progress {run['progressM']:.1f}m"
+            )
+        mazda_runs[run_id] = run
+        print(
+            f"Mazda {run_id}: {run['termination']} in {run['lapTimeS']:.3f}s, "
+            f"progress={run['progressM']:.1f}m, t80={run['timeTo80KphS']}, "
+            f"shifts={run['gearShiftCount']}",
+            flush=True,
+        )
+    if (
+        mazda_runs["stock"]["snapshots"][0]["state"]
+        != mazda_runs["ballast_75kg"]["snapshots"][0]["state"]
+    ):
+        raise RuntimeError("Mazda ballast runs must share an identical initial state")
+    if any(run["termination"] != "lap_complete" for run in mazda_runs.values()):
+        raise RuntimeError("Mazda stock and ballast benchmark runs must both complete")
+
     fixture = {
         "schemaVersion": 1,
         "trackId": track.track_id,
@@ -813,6 +894,7 @@ def export(output_path: Path) -> dict[str, Any]:
         "downforceConfig": downforce_config_values,
         "doubleTrackConfig": DOUBLE_TRACK_VALUES,
         "powertrainConfig": POWERTRAIN_VALUES,
+        "vehiclePresets": {mazda.car_id: _vehicle_preset_json(mazda)},
         "gripPlannerReserveFraction": GRIP_PLANNER_RESERVE,
         "initialState": _state_dict(benchmark_start(track, SEED)),
         "setups": {
@@ -832,6 +914,7 @@ def export(output_path: Path) -> dict[str, Any]:
             "dynamicGripBySetup": dynamic_grip_setup_golden,
             "doubleTrackBySetup": double_track_grip_golden,
             "powertrainBySetup": powertrain_golden,
+            "mazdaByBallast": mazda_runs,
         },
     }
     output_path.parent.mkdir(parents=True, exist_ok=True)

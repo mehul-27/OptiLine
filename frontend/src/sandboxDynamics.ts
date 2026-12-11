@@ -41,6 +41,8 @@ export interface DoubleTrackConfig {
   frontTrackWidthM: number;
   rearTrackWidthM: number;
   frontRollDistribution: number;
+  /** Rear fraction of positive commanded drive force; braking remains split equally. */
+  driveForceRearFraction?: number;
 }
 
 export interface DynamicState {
@@ -190,8 +192,12 @@ function computeFourWheelForces(
     vehicle.rearCorneringStiffnessNPerRad / 2,
     vehicle.rearCorneringStiffnessNPerRad / 2,
   ];
-  const rawFx = mass * control.acceleration / 4;
-  const demandFx: WheelValues = [rawFx, rawFx, rawFx, rawFx];
+  const rearDriveFraction = control.acceleration > 0
+    ? doubleTrack.driveForceRearFraction ?? 0.5
+    : 0.5;
+  const frontFx = mass * control.acceleration * (1 - rearDriveFraction) / 2;
+  const rearFx = mass * control.acceleration * rearDriveFraction / 2;
+  const demandFx: WheelValues = [frontFx, frontFx, rearFx, rearFx];
   const demandFy: WheelValues = [0, 0, 0, 0];
   for (let i = 0; i < 4; i += 1) {
     const vxWheel = state.vx - state.yawRate * yPositions[i];

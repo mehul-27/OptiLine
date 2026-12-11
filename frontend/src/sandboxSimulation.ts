@@ -31,9 +31,32 @@ export interface SandboxFixture {
   downforceConfig?: DownforceConfig;
   doubleTrackConfig?: DoubleTrackConfig;
   powertrainConfig?: PowertrainConfig;
+  vehiclePresets?: Record<string, SandboxVehiclePreset>;
   setups?: Record<string, RoadLoadConfig>;
   initialState: { x: number; y: number; heading: number; speed: number };
   golden?: unknown;
+}
+
+export interface SandboxVehiclePreset {
+  schemaVersion: 1;
+  carId: string;
+  name: string;
+  year: number;
+  trim: string;
+  sourceUrl: string;
+  publishedSpecs: Record<string, unknown>;
+  estimatedAssumptions: Record<string, unknown>;
+  dynamicVehicle: import("./sandboxDynamics").DynamicVehicleConfig;
+  gripConfig: GripConfig;
+  downforceConfig: DownforceConfig;
+  doubleTrackConfig: DoubleTrackConfig;
+  powertrainConfig: PowertrainConfig;
+  roadLoadConfig: RoadLoadConfig;
+  driveForceRearFraction: number;
+  peakPowerKw: number;
+  defaultGripMu: number;
+  stockGearSetupId: GearSetupId;
+  gripPlannerReserveFraction?: number;
 }
 
 export interface RoadLoadConfig {
@@ -56,6 +79,10 @@ export interface SandboxRun {
   downforceAreaM2?: number;
   fourWheel?: boolean;
   gearSetupId?: GearSetupId;
+  carId?: string;
+  carName?: string;
+  ballastKg?: number;
+  massKg?: number;
   frames: ReplayFrame[];
 }
 
@@ -130,27 +157,27 @@ function round(value: number, digits: number): number {
   return Math.round(value * factor) / factor;
 }
 
-function buildSpeedProfile(fixture: SandboxFixture, speedCap: number, gripMu?: number, roadLoad?: RoadLoadConfig, downforce?: DownforceConfig): number[] {
+function buildSpeedProfile(fixture: SandboxFixture, speedCap: number, gripMu?: number, roadLoad?: RoadLoadConfig, downforce?: DownforceConfig, dynamicVehicle = fixture.dynamicVehicle, gripConfig = fixture.gripConfig, plannerReserveFraction = fixture.gripPlannerReserveFraction): number[] {
   const samples = fixture.baselinePath.samples;
   const count = samples.length - 1;
   const distances = samples.slice(0, count).map((sample, index) => samples[index + 1].s - sample.s);
-  const reserve = gripMu === undefined ? 1 : fixture.gripPlannerReserveFraction ?? 0.4;
+  const reserve = gripMu === undefined ? 1 : plannerReserveFraction ?? 0.4;
   const gripLimitAtSpeed = (speed: number) => {
-    if (gripMu === undefined || !fixture.gripConfig) return LATERAL_ACCELERATION_MPS2;
-    const downforceAccel = downforce && fixture.dynamicVehicle
-      ? 0.5 * downforce.airDensityKgM3 * downforce.coefficientAreaM2 * speed ** 2 / fixture.dynamicVehicle.massKg
+    if (gripMu === undefined || !gripConfig) return LATERAL_ACCELERATION_MPS2;
+    const downforceAccel = downforce && dynamicVehicle
+      ? 0.5 * downforce.airDensityKgM3 * downforce.coefficientAreaM2 * speed ** 2 / dynamicVehicle.massKg
       : 0;
-    return reserve * gripMu * (fixture.gripConfig.gravityMps2 + downforceAccel);
+    return reserve * gripMu * (gripConfig.gravityMps2 + downforceAccel);
   };
   const speeds = samples.slice(0, count).map((sample) => {
     let curveLimit = speedCap;
     const curve = Math.abs(sample.curvature);
-    if (curve > 0 && gripMu !== undefined && fixture.gripConfig) {
-      const downforceGain = downforce && fixture.dynamicVehicle
-        ? 0.5 * downforce.airDensityKgM3 * downforce.coefficientAreaM2 / fixture.dynamicVehicle.massKg
+    if (curve > 0 && gripMu !== undefined && gripConfig) {
+      const downforceGain = downforce && dynamicVehicle
+        ? 0.5 * downforce.airDensityKgM3 * downforce.coefficientAreaM2 / dynamicVehicle.massKg
         : 0;
       const denominator = curve - reserve * gripMu * downforceGain;
-      if (denominator > 0) curveLimit = Math.sqrt(reserve * gripMu * fixture.gripConfig.gravityMps2 / denominator);
+      if (denominator > 0) curveLimit = Math.sqrt(reserve * gripMu * gripConfig.gravityMps2 / denominator);
     } else if (curve > 0) {
       curveLimit = Math.sqrt(LATERAL_ACCELERATION_MPS2 / curve);
     }
@@ -162,12 +189,12 @@ function buildSpeedProfile(fixture: SandboxFixture, speedCap: number, gripMu?: n
     for (let index = 0; index < count; index += 1) {
       const next = (index + 1) % count;
       const lateralDemand = speeds[index] ** 2 * Math.abs(samples[index].curvature);
-      const circleLongitudinal = gripMu === undefined || !fixture.gripConfig
+      const circleLongitudinal = gripMu === undefined || !gripConfig
         ? fixture.vehicle.maxAccelerationMps2
         : Math.sqrt(Math.max(0, gripLimitAtSpeed(speeds[index]) ** 2 - lateralDemand ** 2));
-      let accelLimit = Math.min(fixture.vehicle.maxAccelerationMps2, circleLongitudinal);
-      if (gripMu !== undefined && fixture.gripConfig) {
-        accelLimit = Math.max(0, accelLimit - roadLoadAcceleration(speeds[index], roadLoad, fixture.dynamicVehicle?.massKg));
+      let accelLimit = Math.min(dynamicVehicle?.maxAccelerationMps2 ?? fixture.vehicle.maxAccelerationMps2, circleLongitudinal);
+      if (gripMu !== undefined && gripConfig) {
+        accelLimit = Math.max(0, accelLimit - roadLoadAcceleration(speeds[index], roadLoad, dynamicVehicle?.massKg));
       }
       const candidate = Math.sqrt(speeds[index] ** 2 + 2 * accelLimit * distances[index]);
       if (candidate < speeds[next] - 1e-12) {
@@ -178,12 +205,12 @@ function buildSpeedProfile(fixture: SandboxFixture, speedCap: number, gripMu?: n
     for (let index = count - 1; index >= 0; index -= 1) {
       const next = (index + 1) % count;
       const lateralDemand = speeds[next] ** 2 * Math.abs(samples[next].curvature);
-      const circleLongitudinal = gripMu === undefined || !fixture.gripConfig
-        ? fixture.vehicle.maxBrakingMps2
+      const circleLongitudinal = gripMu === undefined || !gripConfig
+        ? (dynamicVehicle?.maxBrakingMps2 ?? fixture.vehicle.maxBrakingMps2)
         : Math.sqrt(Math.max(0, gripLimitAtSpeed(speeds[next]) ** 2 - lateralDemand ** 2));
-      let brakeLimit = Math.min(fixture.vehicle.maxBrakingMps2, circleLongitudinal);
-      if (gripMu !== undefined && fixture.gripConfig) {
-        brakeLimit += roadLoadAcceleration(speeds[next], roadLoad, fixture.dynamicVehicle?.massKg);
+      let brakeLimit = Math.min(dynamicVehicle?.maxBrakingMps2 ?? fixture.vehicle.maxBrakingMps2, circleLongitudinal);
+      if (gripMu !== undefined && gripConfig) {
+        brakeLimit += roadLoadAcceleration(speeds[next], roadLoad, dynamicVehicle?.massKg);
       }
       const candidate = Math.sqrt(speeds[next] ** 2 + 2 * brakeLimit * distances[index]);
       if (candidate < speeds[index] - 1e-12) {
@@ -325,6 +352,8 @@ async function simulateRun(
   downforceAreaM2: number | undefined,
   fourWheel: boolean,
   gearSetupId: GearSetupId | undefined,
+  carId: string | undefined,
+  ballastKg: number | undefined,
   index: 0 | 1,
   onProgress: (progress: SimulationProgress) => void,
 ): Promise<SandboxRun> {
@@ -339,25 +368,45 @@ async function simulateRun(
   const curvature = [...fixture.centerline.curvature, fixture.centerline.curvature[0]];
   const pathSamples = fixture.baselinePath.samples;
   const pathS = pathSamples.map((sample) => sample.s);
-  const roadLoad = roadLoadForSetup(fixture, setupId);
-  const downforce = downforceAreaM2 === undefined || !fixture.downforceConfig
+  const carPreset = carId === undefined ? undefined : fixture.vehiclePresets?.[carId];
+  if (carId !== undefined && (!carPreset || carPreset.schemaVersion !== 1 || carPreset.carId !== carId)) {
+    throw new Error(`Unknown vehicle preset: ${carId}`);
+  }
+  const baseDynamicVehicle = carPreset?.dynamicVehicle ?? fixture.dynamicVehicle;
+  const effectiveBallastKg = carPreset ? ballastKg ?? 0 : undefined;
+  const selectedDynamicVehicle = baseDynamicVehicle && carPreset
+    ? {
+      ...baseDynamicVehicle,
+      massKg: baseDynamicVehicle.massKg + (effectiveBallastKg ?? 0),
+    }
+    : baseDynamicVehicle;
+  const dynamicVehicle = gripMu === undefined || !selectedDynamicVehicle
     ? undefined
-    : { ...fixture.downforceConfig, coefficientAreaM2: downforceAreaM2 };
-  const pathSpeed = buildSpeedProfile(fixture, speedCap, gripMu, roadLoad, downforce);
+    : { ...selectedDynamicVehicle, maxSpeedMps: speedCap };
+  const selectedGripConfig = carPreset?.gripConfig ?? fixture.gripConfig;
+  const gripConfig = gripMu === undefined || !selectedGripConfig
+    ? undefined
+    : { ...selectedGripConfig, mu: gripMu };
+  const selectedDownforceConfig = carPreset?.downforceConfig ?? fixture.downforceConfig;
+  const downforce = downforceAreaM2 === undefined || !selectedDownforceConfig
+    ? undefined
+    : { ...selectedDownforceConfig, coefficientAreaM2: downforceAreaM2 };
+  const roadLoad = carPreset
+    ? roadLoadForVehiclePreset(fixture, carPreset, setupId)
+    : roadLoadForSetup(fixture, setupId);
+  const powertrain = gearSetupId === undefined ? undefined : carPreset?.powertrainConfig ?? fixture.powertrainConfig;
+  const baseDoubleTrack = carPreset?.doubleTrackConfig ?? fixture.doubleTrackConfig;
+  const doubleTrack = fourWheel && baseDoubleTrack
+    ? { ...baseDoubleTrack, driveForceRearFraction: powertrain?.driveForceRearFraction ?? carPreset?.driveForceRearFraction ?? baseDoubleTrack.driveForceRearFraction }
+    : undefined;
+  const pathSpeed = buildSpeedProfile(fixture, speedCap, gripMu, roadLoad, downforce, dynamicVehicle ?? selectedDynamicVehicle, gripConfig ?? selectedGripConfig, carPreset?.gripPlannerReserveFraction);
   const vehicle = fixture.vehicle;
-  const dynamicVehicle = gripMu === undefined || !fixture.dynamicVehicle
-    ? undefined
-    : { ...fixture.dynamicVehicle, maxSpeedMps: speedCap };
-  const gripConfig = gripMu === undefined || !fixture.gripConfig
-    ? undefined
-    : { ...fixture.gripConfig, mu: gripMu };
   if (gripMu !== undefined && (!dynamicVehicle || !gripConfig || !(gripMu > 0))) {
     throw new Error("Grip simulation requires dynamicVehicle and gripConfig fixture data, plus a positive μ");
   }
   if (downforceAreaM2 !== undefined && (!Number.isFinite(downforceAreaM2) || downforceAreaM2 < 0 || !downforce || !gripMu || !dynamicVehicle || !gripConfig)) {
     throw new Error("Downforce simulation requires a non-negative area and valid dynamic-grip fixture config");
   }
-  const doubleTrack = fourWheel ? fixture.doubleTrackConfig : undefined;
   if (fourWheel && (!gripMu || !dynamicVehicle || !gripConfig || !doubleTrack || doubleTrack.schemaVersion !== 1)) {
     throw new Error("Four-wheel simulation requires a valid dynamic grip and doubleTrackConfig");
   }
@@ -380,7 +429,6 @@ async function simulateRun(
   let outcome: SandboxRun["outcome"] = "time_limit";
   let lapTime: number | null = null;
   let powertrainState: PowertrainState = { gear: 1 };
-  const powertrain = gearSetupId === undefined ? undefined : fixture.powertrainConfig;
   const initialLoads = (downforce || doubleTrack) && dynamicVehicle && gripConfig && gripMu !== undefined
     ? axleNormalLoads(
       { x: state.x, y: state.y, heading: state.heading, vx: state.vx ?? state.speed, vy: state.vy ?? 0, yawRate: state.yawRate ?? 0 },
@@ -571,6 +619,12 @@ async function simulateRun(
     ...(downforceAreaM2 === undefined ? {} : { downforceAreaM2 }),
     ...(fourWheel ? { fourWheel: true } : {}),
     ...(gearSetupId === undefined ? {} : { gearSetupId }),
+    ...(carPreset ? {
+      carId: carPreset.carId,
+      carName: carPreset.name,
+      ballastKg: effectiveBallastKg,
+      massKg: selectedDynamicVehicle?.massKg,
+    } : {}),
     frames,
   };
 }
@@ -581,25 +635,36 @@ function roadLoadForSetup(fixture: SandboxFixture, setupId: string): RoadLoadCon
     if (!fixture.setups && setupId === "standard") return undefined;
     throw new Error(`Unknown road-load setup: ${setupId}`);
   }
-  const values = [
-    config.massKg,
-    config.gravityMps2,
-    config.airDensityKgM3,
-    config.dragCoefficient,
-    config.frontalAreaM2,
-    config.rollingResistanceCoefficient,
-  ];
-  if (config.schemaVersion !== 1
-    || values.some((value) => !Number.isFinite(value))
-    || !(config.massKg > 0)
-    || !(config.gravityMps2 > 0)
-    || !(config.airDensityKgM3 > 0)
-    || !(config.dragCoefficient >= 0)
-    || !(config.frontalAreaM2 > 0)
-    || !(config.rollingResistanceCoefficient >= 0)) {
-    throw new Error(`Invalid road-load setup: ${setupId}`);
-  }
+  validateRoadLoadConfig(config, `road-load setup: ${setupId}`);
   return config;
+}
+
+function validateRoadLoadConfig(config: RoadLoadConfig, label: string): void {
+  const values = [config.massKg, config.gravityMps2, config.airDensityKgM3, config.dragCoefficient, config.frontalAreaM2, config.rollingResistanceCoefficient];
+  if (config.schemaVersion !== 1 || values.some((value) => !Number.isFinite(value))
+    || !(config.massKg > 0) || !(config.gravityMps2 > 0) || !(config.airDensityKgM3 > 0)
+    || !(config.dragCoefficient >= 0) || !(config.frontalAreaM2 > 0) || !(config.rollingResistanceCoefficient >= 0)) {
+    throw new Error(`Invalid ${label}`);
+  }
+}
+
+function roadLoadForVehiclePreset(fixture: SandboxFixture, preset: SandboxVehiclePreset, setupId: string): RoadLoadConfig {
+  const config = preset.roadLoadConfig;
+  validateRoadLoadConfig(config, `vehicle road-load config: ${preset.carId}`);
+  if (setupId === "standard") return config;
+  if (setupId === "low_drag") {
+    const standard = fixture.setups?.standard;
+    const lowDrag = fixture.setups?.low_drag;
+    if (!standard || !lowDrag || standard.dragCoefficient <= 0) {
+      throw new Error("Low-drag car runs require standard and low_drag reference setups");
+    }
+    validateRoadLoadConfig(standard, "standard reference road-load setup");
+    validateRoadLoadConfig(lowDrag, "low_drag reference road-load setup");
+    const adjusted = { ...config, dragCoefficient: config.dragCoefficient * lowDrag.dragCoefficient / standard.dragCoefficient };
+    validateRoadLoadConfig(adjusted, `vehicle road-load setup: ${setupId}`);
+    return adjusted;
+  }
+  throw new Error(`Unknown road-load setup: ${setupId}`);
 }
 
 function roadLoadAcceleration(speedMps: number, config: RoadLoadConfig | undefined, massKg = config?.massKg): number {
@@ -664,26 +729,58 @@ export async function simulateBaselineCaps(
   downforceAreas?: [number, number],
   fourWheel = false,
   gearSetupIds?: [GearSetupId, GearSetupId],
+  carId?: string,
+  ballastKg?: [number, number],
 ): Promise<[SandboxRun, SandboxRun]> {
   if (fixture.schemaVersion !== 1) throw new Error("Unsupported sandbox fixture schema");
   if (fixture.centerline.points.length !== fixture.centerline.curvature.length) throw new Error("Centerline curvature length mismatch");
   if (fixture.baselinePath.samples.length < 4) throw new Error("Baseline path is missing");
-  if (gearSetupIds) {
-    if (!fixture.powertrainConfig) throw new Error("Gearbox runs require powertrainConfig in the fixture");
-    validatePowertrainConfig(fixture.powertrainConfig);
-    if (gearSetupIds.some((id) => id !== "short" && id !== "long")) throw new Error("Unknown gearbox setup");
-    if (!grips || grips.some((mu) => !Number.isFinite(mu) || mu <= 0)) throw new Error("Gearbox runs require paired positive grip values");
-    if (!fixture.dynamicVehicle) throw new Error("Gearbox runs require dynamicVehicle configuration");
+  const carPreset = carId === undefined ? undefined : fixture.vehiclePresets?.[carId];
+  if (carId !== undefined && (!carPreset || carPreset.schemaVersion !== 1 || carPreset.carId !== carId)) {
+    throw new Error(`Unknown vehicle preset: ${carId}`);
   }
-  if (grips || downforceAreas || fourWheel) {
-    if (downforceAreas && !grips) throw new Error("Downforce runs also require paired grip values");
-    if (fourWheel && !grips) throw new Error("Four-wheel runs also require paired grip values");
+  if (carPreset && !fourWheel) throw new Error("Named-car runs require fourWheel simulation");
+  const effectiveGrips = grips ?? (carPreset ? [carPreset.defaultGripMu, carPreset.defaultGripMu] as [number, number] : undefined);
+  const effectiveDownforceAreas = downforceAreas ?? (carPreset
+    ? [carPreset.downforceConfig.coefficientAreaM2, carPreset.downforceConfig.coefficientAreaM2] as [number, number]
+    : undefined);
+  if (ballastKg) {
+    if (!carPreset) throw new Error("Ballast runs require an explicitly selected carId");
+    if (ballastKg.length !== 2 || ballastKg.some((value) => !Number.isFinite(value) || value < 0 || value > 150 || value % 5 !== 0)) {
+      throw new Error("Ballast values must be from 0 to 150 kg in 5 kg steps");
+    }
   }
-  if (grips) {
-    if (grips.some((mu) => !Number.isFinite(mu) || mu <= 0)) {
+  const selectedGearSetupIds = gearSetupIds ?? (carPreset ? [carPreset.stockGearSetupId, carPreset.stockGearSetupId] : undefined);
+  if (selectedGearSetupIds) {
+    const selectedPowertrain = carPreset?.powertrainConfig ?? fixture.powertrainConfig;
+    if (!selectedPowertrain) throw new Error("Gearbox runs require powertrainConfig in the fixture");
+    validatePowertrainConfig(selectedPowertrain);
+    if (selectedGearSetupIds.some((id) => id !== "short" && id !== "long")) throw new Error("Unknown gearbox setup");
+    if (!effectiveGrips || effectiveGrips.some((mu) => !Number.isFinite(mu) || mu <= 0)) throw new Error("Gearbox runs require paired positive grip values");
+    if (!(carPreset?.dynamicVehicle ?? fixture.dynamicVehicle)) throw new Error("Gearbox runs require dynamicVehicle configuration");
+  }
+  if (carPreset) {
+    const presetValues = [carPreset.dynamicVehicle.massKg, carPreset.dynamicVehicle.yawInertiaKgM2, carPreset.peakPowerKw, carPreset.defaultGripMu];
+    if (presetValues.some((value) => !Number.isFinite(value) || value <= 0)
+      || !Number.isFinite(carPreset.driveForceRearFraction) || carPreset.driveForceRearFraction < 0 || carPreset.driveForceRearFraction > 1
+      || carPreset.defaultGripMu > 2
+      || carPreset.powertrainConfig.driveForceRearFraction !== undefined
+        && Math.abs(carPreset.powertrainConfig.driveForceRearFraction - carPreset.driveForceRearFraction) > 1e-12) {
+      throw new Error("Vehicle preset contains invalid physical metadata");
+    }
+    if (carPreset.stockGearSetupId !== "short" && carPreset.stockGearSetupId !== "long") throw new Error("Vehicle preset has an invalid stock gearbox ID");
+    const reserve = carPreset.gripPlannerReserveFraction ?? fixture.gripPlannerReserveFraction ?? 0.4;
+    if (!Number.isFinite(reserve) || reserve <= 0 || reserve > 1) throw new Error("Vehicle preset has an invalid gripPlannerReserveFraction");
+  }
+  if (effectiveGrips || effectiveDownforceAreas || fourWheel) {
+    if (effectiveDownforceAreas && !effectiveGrips) throw new Error("Downforce runs also require paired grip values");
+    if (fourWheel && !effectiveGrips) throw new Error("Four-wheel runs also require paired grip values");
+  }
+  if (effectiveGrips) {
+    if (effectiveGrips.some((mu) => !Number.isFinite(mu) || mu <= 0)) {
       throw new Error("Grip values must be finite positive numbers");
     }
-    const dynamic = fixture.dynamicVehicle;
+    const dynamic = carPreset?.dynamicVehicle ?? fixture.dynamicVehicle;
     if (!dynamic || dynamic.schemaVersion !== 1 || dynamic.modelType !== "dynamic_single_track") {
       throw new Error("Grip simulation requires dynamicVehicle schemaVersion 1");
     }
@@ -705,7 +802,7 @@ export async function simulateBaselineCaps(
       || dynamic.lowSpeedTransitionEndMps <= dynamic.lowSpeedTransitionStartMps) {
       throw new Error("Grip simulation has invalid dynamicVehicle values");
     }
-    const grip = fixture.gripConfig;
+    const grip = carPreset?.gripConfig ?? fixture.gripConfig;
     if (!grip || grip.schemaVersion !== 1
       || !Number.isFinite(grip.gravityMps2) || grip.gravityMps2 <= 0
       || !Number.isFinite(grip.frontStaticLoadFraction)
@@ -716,25 +813,25 @@ export async function simulateBaselineCaps(
       && (!Number.isFinite(grip.centerOfGravityHeightM) || grip.centerOfGravityHeightM < 0)) {
       throw new Error("centerOfGravityHeightM must be finite and non-negative");
     }
-    const reserve = fixture.gripPlannerReserveFraction ?? 0.4;
+    const reserve = carPreset?.gripPlannerReserveFraction ?? fixture.gripPlannerReserveFraction ?? 0.4;
     if (!Number.isFinite(reserve) || reserve <= 0 || reserve > 1) {
       throw new Error("gripPlannerReserveFraction must be finite and in (0, 1]");
     }
   }
-  if (downforceAreas) {
-    const config = fixture.downforceConfig;
+  if (effectiveDownforceAreas) {
+    const config = carPreset?.downforceConfig ?? fixture.downforceConfig;
     if (!config || config.schemaVersion !== 1
       || !Number.isFinite(config.coefficientAreaM2) || config.coefficientAreaM2 < 0
       || !Number.isFinite(config.airDensityKgM3) || config.airDensityKgM3 <= 0
       || !Number.isFinite(config.frontBalance) || config.frontBalance < 0 || config.frontBalance > 1) {
       throw new Error("Downforce runs require valid downforceConfig schemaVersion 1");
     }
-    if (downforceAreas.some((area) => !Number.isFinite(area) || area < 0)) {
+    if (effectiveDownforceAreas.some((area) => !Number.isFinite(area) || area < 0)) {
       throw new Error("downforceAreas must contain finite non-negative coefficient areas");
     }
   }
   if (fourWheel) {
-    const config = fixture.doubleTrackConfig;
+    const config = carPreset?.doubleTrackConfig ?? fixture.doubleTrackConfig;
     if (!config || config.schemaVersion !== 1
       || !Number.isFinite(config.frontTrackWidthM) || config.frontTrackWidthM <= 0
       || !Number.isFinite(config.rearTrackWidthM) || config.rearTrackWidthM <= 0
@@ -743,7 +840,7 @@ export async function simulateBaselineCaps(
       throw new Error("Four-wheel runs require valid doubleTrackConfig schemaVersion 1");
     }
   }
-  const first = await simulateRun(fixture, caps[0], setupIds[0], grips?.[0], downforceAreas?.[0], fourWheel, gearSetupIds?.[0], 0, onProgress);
-  const second = await simulateRun(fixture, caps[1], setupIds[1], grips?.[1], downforceAreas?.[1], fourWheel, gearSetupIds?.[1], 1, onProgress);
+  const first = await simulateRun(fixture, caps[0], setupIds[0], effectiveGrips?.[0], effectiveDownforceAreas?.[0], fourWheel, selectedGearSetupIds?.[0], carId, ballastKg?.[0], 0, onProgress);
+  const second = await simulateRun(fixture, caps[1], setupIds[1], effectiveGrips?.[1], effectiveDownforceAreas?.[1], fourWheel, selectedGearSetupIds?.[1], carId, ballastKg?.[1], 1, onProgress);
   return [first, second];
 }
