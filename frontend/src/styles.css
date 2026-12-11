@@ -286,6 +286,9 @@ meter::-moz-meter-bar { background: var(--signal); }
 .sandbox-controls { margin-block: 16px; }
 .setup-hints, .sandbox-actions, .sandbox-options { grid-column: 1 / -1; }
 .sandbox-options { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; }
+.sandbox-driver-pickers { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.sandbox-driver-pickers.single { grid-template-columns: minmax(0, 1fr); }
+.sandbox-driver-pickers select { max-width: 100%; }
 .sandbox-controls.single > .setup-controls, .sandbox-controls.single > .setup-summary { grid-column: 1 / -1; }
 .view-modes { display: flex; }
 .view-modes button { min-height: 38px; padding: 6px 16px; color: var(--ink); background: var(--paper); border: 1px solid var(--ink); font: 700 12px var(--mono); }
@@ -347,6 +350,7 @@ meter::-moz-meter-bar { background: var(--signal); }
 
 @media (max-width: 800px) {
   .sandbox-controls, .comparison-results { grid-template-columns: minmax(0, 1fr); }
+  .sandbox-driver-pickers { grid-template-columns: minmax(0, 1fr); }
   .result-card.alternate { box-shadow: 0 -1px var(--ink); }
 }
 

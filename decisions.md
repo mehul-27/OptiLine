@@ -214,3 +214,9 @@ The named-circuit benchmark decisions below describe the original hand-drawn fix
 - **Verify corner recovery with the RB19 at Monaco.** The driver left the track at 2.09 km. It adjusted two corners over eight attempts and finished in 1:57.407. A browser reload and retest with the saved driver reproduced the lap.
 - **Reproduce the aggressive Silverstone Miata setup.** At 60% grip target, 100 m brake preview, and 1.60 s steering preview, the first departure was at 0.819 km with peak tyre use at 100%. The 24-attempt corner search produced seven completions and a best lap of 3:48.016.
 - **Plan a shared leaderboard around reproducible laps.** Rank submitted drivers by track, car, setup rules, and simulator version, with verified laps and replay access. See [M8 in the project blueprint](PROJECT_BLUEPRINT.md#m8--shared-driver-leaderboard-planned).
+
+## Saved drivers in standard runs
+
+- **Select a preset or saved driver for each run.** Single lap and Compare runs use the same driver settings and car/track corner memory as Driver Lab. The result identifies the driver and the tested setup.
+- **Use a clean-lap baseline before probing local pace.** The deployed RB19 session repeatedly reached the local correction floor at an 80% grip target. Controlled Silverstone runs with fresh corner memory completed at 40% while holding the driver's 77 m brake and 1.06 s steering previews fixed.
+- **Prioritize completion recovery and wheel-level planning.** A future recovery pass should back off the global grip target when local training stalls, then build pace from a clean lap. Use the same per-wheel grip limits for planning and simulation and log the approach to each incident.

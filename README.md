@@ -66,6 +66,8 @@ Choose **2023 Red Bull Racing RB19** from the **Car** menu and run a lap to insp
 
 Open **Driver lab** in the sandbox to create and name drivers, adjust their grip and previews, and test them against the preset driver. The track selector offers Silverstone, Circle R50, Oval 100×60, and Monaco for either car. **Advanced** lets you change the car setup used for a test or a training session.
 
+In **Single lap**, select a saved **Driver** to run with that profile and its corner memory for the current car and track. **Compare runs** lets you choose a driver independently for Run A and Run B, including the preset driver.
+
 Select **Learn corners** to lower the driver’s speed target near an off-track incident and try faster targets in individual turns after a clean lap. **Tune driver settings** searches the global controls you select. **Use best driver** saves the tested settings and the exact corner targets that produced the best replay. Named drivers are stored in the browser, and each driver’s corner memory is scoped to the selected car and circuit.
 
 For a failed run, select **Inspect track exit** to pause and zoom to the recorded departure. Compare speed with the target, then check brake, steering, and tyre grip to decide what to try next. Training history keeps the distance and turn for each off-track attempt.

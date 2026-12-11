@@ -148,6 +148,19 @@ function SetupSummary({ run, title = `Run ${run}`, setup, car }: { run: "A" | "B
   );
 }
 
+function DriverPicker({ label, value, profiles, onChange, disabled }: {
+  label: string; value: string; profiles: DriverProfile[]; onChange: (id: string) => void; disabled: boolean;
+}) {
+  return (
+    <label className="vehicle-chooser">{label}
+      <select value={value} onChange={(event) => onChange(event.target.value)} disabled={disabled}>
+        <option value="">Preset driver</option>
+        {profiles.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+      </select>
+    </label>
+  );
+}
+
 export function Sandbox() {
   const [fixture, setFixture] = useState<Fixture | null>(null);
   const [track, setTrack] = useState<SandboxTrack>(SANDBOX_TRACKS[0]);
@@ -162,6 +175,8 @@ export function Sandbox() {
   const [error, setError] = useState("");
   const [result, setResult] = useState<SimulationResult | null>(null);
   const [roster, setRoster] = useState(loadDriverRoster);
+  const [driverIdA, setDriverIdA] = useState("");
+  const [driverIdB, setDriverIdB] = useState("");
   const [driverTask, setDriverTask] = useState<"train" | "test" | null>(null);
   const [driverProgress, setDriverProgress] = useState<{ completed: number; total: number } | null>(null);
   const [trials, setTrials] = useState<DriverTrialSummary[]>([]);
@@ -260,7 +275,7 @@ export function Sandbox() {
   }
 
   function chooseMode(mode: RunMode) {
-    if (mode !== runMode && (mode === "driver" || runMode === "driver")) {
+    if (mode !== runMode) {
       setResult(null);
       setError("");
     }
@@ -294,6 +309,12 @@ export function Sandbox() {
     if (!fixture || !car || !lengthM || inflight.current) return;
     const driverLab = runMode === "driver";
     const secondSetup = driverLab ? setupA : setupB;
+    const profileA = driverLab ? undefined : roster.profiles.find(({ id }) => id === driverIdA);
+    const profileB = driverLab ? driver : roster.profiles.find(({ id }) => id === driverIdB);
+    const tuningA = driverLab ? driverDefaults : profileA ? profileA.tuning ?? driverDefaults : undefined;
+    const tuningB = profileB ? profileB.tuning ?? driverDefaults : undefined;
+    const memoryA = profileA?.memories[memoryKey];
+    const memoryB = profileB?.memories[memoryKey];
     setProgress(0);
     setError("");
     setDriverTask(training ? "train" : driverLab ? "test" : null);
@@ -331,23 +352,26 @@ export function Sandbox() {
           setBestDriver({ settings: data.settings, cornerMemory: data.cornerMemory });
         }
         const [first, second] = isTraining ? [data.baseline, data.best] : data.runs;
-        const firstLabel = driverLab ? (isTraining ? `${driver.name} · Start` : "Preset driver") : `${runMode === "compare" ? "A · " : ""}${speedLimitLabel(setupA.cap)}`;
-        const secondLabel = driverLab ? (isTraining ? `${driver.name} · Best` : `B · ${driver.name}`) : `B · ${speedLimitLabel(secondSetup.cap)}`;
-        const firstDriver = isTraining ? training?.settings : driverLab ? driverDefaults : undefined;
-        const secondDriver = isTraining ? data.settings : driverLab ? driverSettings : undefined;
-        const decorate = (run: WorkerRun, setup: RunSetup, label: string, driver?: DriverTuning): SandboxRun => ({
-          ...run, label,
-          massKg: run.massKg ?? car.dynamicVehicle.massKg + setup.ballast,
-          setupLabel: driver ? `${describeDriver(driver)} · ${setupLabel(setup, car)}` : setupLabel(setup, car),
-          manualSpeedLimit: setup.cap !== null,
-          tyreModel: { config: car.gripConfig, referenceGrip: setup.grip },
-        });
-        const a = decorate(first, setupA, firstLabel, firstDriver);
-        const b = second && decorate(second, secondSetup, secondLabel, secondDriver);
+        const firstLabel = driverLab ? (isTraining ? `${driver.name} · Start` : "Preset driver")
+          : `${runMode === "compare" ? "A · " : ""}${profileA?.name ?? "Preset driver"}`;
+        const secondLabel = isTraining ? `${driver.name} · Best` : `B · ${profileB?.name ?? "Preset driver"}`;
+        const decorate = (run: WorkerRun, setup: RunSetup, label: string, tuning?: DriverTuning, memory?: CornerMemory): SandboxRun => {
+          const details = [speedLimitLabel(setup.cap), setupLabel(setup, car)];
+          if (tuning) details.splice(1, 0, describeDriver(tuning));
+          if (memory?.length) details.push(`${memory.length} learned ${memory.length === 1 ? "corner" : "corners"}`);
+          return {
+            ...run, label, setupLabel: details.join(" · "),
+            massKg: run.massKg ?? car.dynamicVehicle.massKg + setup.ballast,
+            manualSpeedLimit: setup.cap !== null,
+            tyreModel: { config: car.gripConfig, referenceGrip: setup.grip },
+          };
+        };
+        const a = decorate(first, setupA, firstLabel, isTraining ? training?.settings : tuningA, isTraining ? cornerMemory : memoryA);
+        const b = second && decorate(second, secondSetup, secondLabel, isTraining ? data.settings : tuningB, isTraining ? data.cornerMemory : memoryB);
         setResult({
           id: ++sequence.current,
           runs: b ? [a, b] : [a],
-          ballastOnly: !driverLab && Boolean(b) && setupA.ballast !== setupB.ballast && setupA.cap === setupB.cap && setupA.drag === setupB.drag &&
+          ballastOnly: !driverLab && profileA?.id === profileB?.id && Boolean(b) && setupA.ballast !== setupB.ballast && setupA.cap === setupB.cap && setupA.drag === setupB.drag &&
             setupA.grip === setupB.grip && setupA.downforce === setupB.downforce && setupA.gearing === setupB.gearing,
           replay: {
             schemaVersion: 1, name: track.name, trackId: fixture.trackId,
@@ -364,8 +388,8 @@ export function Sandbox() {
         fourWheel: true,
         gearSetupIds: [setupA.gearing, secondSetup.gearing],
         carId, ballastKg: [setupA.ballast, secondSetup.ballast], runCount: runMode === "single" ? 1 : 2,
-        driverTuning: driverLab ? [driverDefaults, driverSettings] : undefined,
-        driverCornerMemory: driverLab ? [undefined, cornerMemory] : undefined,
+        driverTuning: [tuningA, tuningB],
+        driverCornerMemory: [memoryA, memoryB],
         training: training && { ...training, cornerMemory },
       } satisfies SandboxWorkerRequest);
     } catch (reason) {
@@ -418,6 +442,12 @@ export function Sandbox() {
           <button type="button" disabled={progress !== null} aria-pressed={runMode === "driver"} onClick={() => chooseMode("driver")}>Driver lab</button>
         </div>
         </div>
+        {runMode !== "driver" && <div className={`sandbox-driver-pickers${runMode === "single" ? " single" : ""}`}>
+          <DriverPicker label={runMode === "single" ? "Driver" : "Run A driver"} value={driverIdA}
+            profiles={roster.profiles} onChange={(id) => { setDriverIdA(id); setResult(null); setError(""); }} disabled={progress !== null} />
+          {runMode === "compare" && <DriverPicker label="Run B driver" value={driverIdB}
+            profiles={roster.profiles} onChange={(id) => { setDriverIdB(id); setResult(null); setError(""); }} disabled={progress !== null} />}
+        </div>}
         {advanced ? <>
         <div className="setup-hints">
           <p id="drag-help"><strong>Drag</strong> Low drag is an experiment with less air resistance and lower throttle at steady speed.</p>
