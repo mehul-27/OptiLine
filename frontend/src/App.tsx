@@ -99,7 +99,7 @@ export function App() {
     <>
       <header className="pit-bar">
         <div className="shell pit-bar-inner">
-          <span><span className="pit-slashes" aria-hidden="true">//</span> OptiLine</span>
+          <span className="wordmark"><span aria-hidden="true" />OptiLine</span>
           <nav aria-label="OptiLine views">
             <a href={import.meta.env.BASE_URL} aria-current={sandbox ? undefined : "page"}>Replays</a>
             <a href={`${import.meta.env.BASE_URL}?mode=sandbox`} aria-current={sandbox ? "page" : undefined}>Live sandbox</a>

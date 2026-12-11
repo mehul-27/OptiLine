@@ -52,7 +52,14 @@ uv run --locked --group training python scripts/export_ui_replays.py
 
 Each frame records the pose and speed at its timestamp. The pedal values show the normalized commands applied during the preceding 0.1 s interval. Run `npm run build` from `frontend` to type-check and build the static site.
 
-## Live Silverstone sandbox
+## Live sandbox
+
+Use **Browse circuits** to search the [2026 F1 calendar](https://www.formula1.com/en/racing/2026) by round, venue or country. Round 16 uses [Sepang for the Bahrain GP in Malaysia](https://www.formula1.com/en/latest/article/formula-1-and-fia-confirm-malaysia-will-join-the-2026-calendar-as-host-venue-for-the-bahrain-grand-prix.6lL7vjFEM2VVynRHvg1TCf). Sakhir, Jeddah, Circle R50 and Oval 100×60 are extras. Share the selected circuit using the browser URL, for example `?mode=sandbox&track=japan`.
+
+Silverstone and Monaco retain their existing mapped fixtures. Madrid uses [municipal geometry](docs/madrid.md). Other new circuits use [Tomislav Bacinger’s MIT-licensed routes](frontend/public/circuits/source/README.md). The imports use an estimated 12 m width, provisional timing gates and flat road surfaces. Circuit revisions can differ from the race weekend. Suzuka uses continuity along the path to distinguish the two decks.
+
+To regenerate the 22 GeoJSON-derived routes, run `python tools/generate_f1_circuits.py` from the repository root. From `frontend`, run `npm run circuits:outlines` after changing layouts, then `npm run circuits:check` to run both preset cars on every circuit. The output gives simulated length in km, Miata time and RB19 time.
+
 
 Choose **Live sandbox** in the viewer and select **Run comparison** to drive the 2024 Mazda MX-5 Miata Sport with and without 75 kg of centred ballast. Both setups start from seed `230000`. Simple view uses the vehicle’s performance and shows the car’s weight and basic lap telemetry. Advanced lets you set an optional speed limit and change ballast, drag, tyre grip, downforce, and gearing. It also shows gear, RPM, signal traces, and individual wheel loads. The map shows B’s time gap to A at their shared track position.
 
@@ -64,11 +71,11 @@ The model checks straight-line top speed against the comparable UK 2.0-litre roa
 
 Choose **2023 Red Bull Racing RB19** from the **Car** menu and run a lap to inspect the simulated line. **Full track** shows the complete path and the turn views show entry, apex, and exit telemetry. The reference car uses published mass and powertrain architecture alongside estimated gearing, slick grip, and fixed aero. Its profile shows Verstappen’s qualifying lap and speed-trap results for comparison with the simulated driver. [Honda RB19 technical profile](https://global.honda/en/F1/machine/2023_RedBullRB19/) · [FIA Silverstone qualifying](https://www.fia.com/events/fia-formula-one-world-championship/season-2023/british-grand-prix/qualifying-classification)
 
-Open **Driver lab** in the sandbox to create and name drivers, adjust their grip and previews, and test them against the preset driver. The track selector offers Silverstone, Circle R50, Oval 100×60, and Monaco for either car. **Advanced** lets you change the car setup used for a test or a training session.
+Open **Driver lab** in the sandbox to create and name drivers, adjust their grip and previews, and test them against the preset driver. All 27 layouts support either car. **Advanced** lets you change the car setup used for a test or a training session.
 
 Browser runs and training estimate curvature on the selected line, predict load transfer at all four wheels, and work backwards from bends to find braking points. Brake preview adds a speed-dependent margin. Tyre use sets a cornering target, and a lightly loaded inside wheel can limit it. Existing drivers may benefit from retesting their saved corner adjustments.
 
-Run `npm run compare:planners` in `frontend` to compare the historical and adaptive controllers with identical setups on all four sandbox circuits. The Python benchmark and exported snapshots still use the historical controller.
+Run `npm run compare:planners` in `frontend` to compare the historical and adaptive controllers with identical setups on the original four benchmark circuits. The Python benchmark and exported snapshots still use the historical controller.
 
 In **Single lap**, select a saved **Driver** to run with that profile and its corner memory for the current car and track. **Compare runs** lets you choose a driver independently for Run A and Run B, including the preset driver.
 

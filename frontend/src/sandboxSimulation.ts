@@ -24,6 +24,7 @@ export interface SandboxFixture {
   dtS: number;
   maxSteps: number;
   track: {
+    halfWidthM?: number;
     outer: Point[];
     inner: Point[];
     gate: { line: [Point, Point]; forward: Point };
@@ -300,13 +301,17 @@ function buildSpeedProfile(fixture: SandboxFixture, speedCap: number, gripMu?: n
   throw new Error("Speed profile did not converge");
 }
 
-function project(point: Point, points: Point[], arcLengths: number[]): ProjectedPoint {
+function project(point: Point, points: Point[], arcLengths: number[], near?: number): ProjectedPoint {
   let bestDistance = Number.POSITIVE_INFINITY;
   let bestX = 0;
   let bestY = 0;
   let bestS = 0;
   let bestSegment = 0;
-  for (let index = 0; index < points.length; index += 1) {
+  // On mapped circuits stay on the same deck at crossings and close hairpins.
+  // Eight adjacent samples in either direction span several simulation steps.
+  const span = near === undefined ? points.length : 17;
+  for (let k = 0; k < span; k++) {
+    const index = near === undefined ? k : positiveModulo(near + k - 8, points.length);
     const start = points[index];
     const end = points[(index + 1) % points.length];
     const dx = end[0] - start[0];
@@ -326,6 +331,19 @@ function project(point: Point, points: Point[], arcLengths: number[]): Projected
     }
   }
   return { s: bestS, x: bestX, y: bestY, segment: bestSegment };
+}
+
+// New mapped layouts are constant-width strips. Check the actual driven
+// branch at sub-metre intervals, including both endpoints of the movement.
+function onMappedStrip(start: Point, end: Point, points: Point[], arc: number[], near: number, halfWidth: number) {
+  const dx = end[0] - start[0], dy = end[1] - start[1];
+  const n = Math.max(1, Math.ceil(Math.hypot(dx, dy) / 0.5));
+  for (let i = 0; i <= n; i++) {
+    const point: Point = [start[0] + dx * i / n, start[1] + dy * i / n];
+    const projected = project(point, points, arc, near);
+    if (Math.hypot(projected.x - point[0], projected.y - point[1]) > halfWidth) return false;
+  }
+  return true;
 }
 
 function pointAtArcLength(s: number, points: Point[], arcLengths: number[], trackLength: number): Point {
@@ -569,6 +587,7 @@ function buildRacingLine(fixture: SandboxFixture, strategy: LineStrategy): Racin
     let offset = offsets[index];
     const base: Point = [source[index].x, source[index].y];
     const isSafe = (distance: number) => {
+      if (fixture.track.halfWidthM) return Math.abs(distance) <= fixture.track.halfWidthM - 1.2;
       const point: Point = [base[0] + normalX * distance, base[1] + normalY * distance];
       return inCorridor(point, fixture.track.outer, fixture.track.inner)
         && nearestBoundaryDistance(point, fixture.track.outer) >= 1.2
@@ -594,6 +613,11 @@ function buildRacingLine(fixture: SandboxFixture, strategy: LineStrategy): Racin
   for (let index = 0; index < count; index += 1) {
     const a = points[index];
     const b = points[(index + 1) % count];
+    if (fixture.track.halfWidthM) {
+      // Each endpoint stays within the corresponding centreline segment's
+      // radius. Its capsule is convex, so the joining segment is covered too.
+      continue;
+    }
     if (!corridorCoversSegment(a, b, fixture.track.outer, fixture.track.inner)) return undefined;
   }
   const cumulative = [0];
@@ -939,10 +963,14 @@ async function simulateRun(
     steps += 1;
     const movementStart: Point = [state.x, state.y];
     const movementEnd: Point = [next.x, next.y];
-    const nextProjection = project(movementEnd, points, cumulative);
-    const nextControlProjection = racingPath ? project(movementEnd, controlPoints, controlCumulative) : nextProjection;
+    const halfWidth = fixture.track.halfWidthM;
+    const nextProjection = project(movementEnd, points, cumulative, halfWidth ? projection.segment : undefined);
+    const nextControlProjection = racingPath ? project(movementEnd, controlPoints, controlCumulative, halfWidth ? controlProjection.segment : undefined) : nextProjection;
 
-    if (!corridorCoversSegment(movementStart, movementEnd, fixture.track.outer, fixture.track.inner)) {
+    const covered = halfWidth
+      ? onMappedStrip(movementStart, movementEnd, points, cumulative, projection.segment, halfWidth)
+      : corridorCoversSegment(movementStart, movementEnd, fixture.track.outer, fixture.track.inner);
+    if (!covered) {
       outcome = "off_track";
       state = next;
       frames.push(replayFrame(round(steps * fixture.dtS, 1), round(state.x, 3), round(state.y, 3), round(state.heading, 5), round(state.speed, 3), round(Math.max(longitudinalAction, 0), 3), round(Math.max(-longitudinalAction, 0), 3), round(progress, 3), gripMu === undefined ? undefined : round(intervalUtilization, 6), intervalLoads, intervalWheelLoads, intervalWheelUtil, powertrainSample?.gear, powertrainSample?.engineRpm));

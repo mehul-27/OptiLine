@@ -257,7 +257,7 @@ export function RacingLineMap({ replay, run, frame, otherRun, otherFrame, focus,
       </div>
       <div className={`map line-map${fullTrack ? " line-map-overview" : ""}`}>
         <svg viewBox={view.viewBox} role="group" aria-label={viewLabel}>
-          <path d={mesh.course} className="course" fillRule="evenodd" />
+          <path d={mesh.course} className="course" fillRule={replay.trackId === "japan" ? "nonzero" : "evenodd"} />
           {visibleZones.map(({ turn, path }) => (
             <path key={turn.index} className="line-turn-zone" d={path} fillRule="evenodd" role="button" tabIndex={0}
               aria-label={`Zoom to ${turn.label} · ${turn.direction}`}

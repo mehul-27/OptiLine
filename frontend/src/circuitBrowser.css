@@ -1,0 +1,137 @@
+/* The session cover pairs a printed race programme with a night-mode circuit plate. */
+.session-shell .circuit-hero {
+  display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  align-items: stretch; margin-top: 22px; border-block: 2px solid var(--ink);
+}
+.circuit-info { padding: 24px 12px 24px 0; align-self: center; }
+.circuit-info .eyebrow { color: var(--red-dark); letter-spacing: .13em; }
+.circuit-info h1 { font-size: clamp(44px, 5.9vw, 86px); margin-block: 6px 14px; line-height: 1.05; overflow-wrap: anywhere; }
+.circuit-info h1 em { font-style: normal; color: var(--red); }
+.circuit-meta, .circuit-buttons, .circuit-buttons button { display: flex; align-items: center; flex-wrap: wrap; }
+.circuit-meta { color: var(--muted); font: 500 12px var(--mono); gap: 6px 0; }
+.circuit-meta strong { color: var(--ink); }
+.circuit-meta span::before { content: "/"; margin: 0 10px; color: #948572; }
+.circuit-buttons { gap: 6px; margin-top: 22px; }
+.circuit-buttons button, .circuit-picker header button {
+  height: 40px; min-width: 40px; border: 1px solid var(--ink); background: transparent; color: var(--ink);
+  justify-content: center; gap: 10px; font: 700 12px var(--mono);
+}
+.circuit-buttons button:first-child { background: var(--ink); color: var(--paper); padding-inline: 16px; margin-right: 6px; }
+.circuit-buttons button:hover:enabled, .circuit-picker header button:hover { background: var(--red-dark); border-color: var(--red-dark); color: white; }
+.circuit-print {
+  position: relative; isolation: isolate; overflow: hidden; color: var(--paper);
+  background-color: #181919;
+  background-image: linear-gradient(#ffffff09 1px,transparent 1px),linear-gradient(90deg,#ffffff09 1px,transparent 1px);
+  background-size: 23px 23px;
+}
+.plate-id { position: absolute; left: 2%; top: -7%; color: #ffffff0c; font: italic 800 190px/1 var(--display); letter-spacing: -.09em; }
+.circuit-print .track-drawing { position: absolute; width: 95%; left: 2.5%; height: calc(100% - 40px); top: 9px; }
+.plate-start, .plate-venue { position: absolute; bottom: 11px; font: 600 10px var(--mono); text-transform: uppercase; letter-spacing: .08em; }
+.plate-venue { left: 16px; color: #d8d2c6; max-width: calc(100% - 150px); }
+.plate-start { right: 16px; }
+.plate-start::before { content: ""; display: inline-block; margin-right: 6px; width: 7px; height: 7px; border-radius: 50%; background: #ffcf69; }
+@media (prefers-reduced-motion: no-preference) {
+  .circuit-highlight { animation: line-tour 12s linear infinite; }
+  @keyframes line-tour { to { stroke-dashoffset: -100; } }
+  .circuit-grid .track-drawing { transition: transform .2s ease; }
+  .circuit-grid button:hover .track-drawing { transform: scale(1.07); }
+}
+body:has(.circuit-picker[open]) { overflow: hidden; }
+.circuit-picker {
+  width: min(1060px, 94vw); max-width: none; max-height: 88dvh; padding: 0;
+  background: var(--paper); border: 2px solid var(--ink); color: var(--ink); overscroll-behavior: contain;
+}
+.circuit-picker::backdrop { background: #12110ed4; }
+.circuit-picker header {
+  position: sticky; top: 0; z-index: 1; background: var(--paper); padding: 16px 22px;
+  display: grid; grid-template-columns: 1fr minmax(230px, 38%) auto; align-items: center; gap: 12px;
+  border-bottom: 2px solid var(--ink);
+}
+.circuit-picker header button { font: 28px/1 sans-serif; grid-column: 3; grid-row: 1; }
+.circuit-picker header input {
+  background: #fffaf1; color: var(--ink); border: 1px solid var(--ink); padding: 0 12px; height: 40px; font-size: 14px; width: 100%;
+}
+.circuit-picker section { padding: 18px 22px 4px; }
+.circuit-picker h3 { font: 700 12px var(--mono); text-transform: uppercase; letter-spacing: .12em; margin: 0 0 10px; }
+.circuit-picker h3 span { color: var(--red-dark); }
+.circuit-picker p { font-size: 13px; padding: 18px 22px; line-height: 1.55; color: var(--muted); }
+.circuit-picker a { color: var(--red-dark); }
+.circuit-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 8px; }
+.circuit-grid button {
+  min-width: 0; padding: 12px; color: var(--ink); background: transparent; border: 1px solid var(--rule);
+  display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 6px; text-align: left;
+}
+.circuit-grid button:hover { background: #fff9ed; border-color: var(--ink); }
+.circuit-grid button[aria-pressed="true"] { color: var(--paper); background: var(--ink); border-color: var(--ink); }
+.circuit-grid span, .circuit-grid small { font: 600 10px var(--mono); }
+.circuit-grid span { grid-column: 1/-1; text-transform: uppercase; letter-spacing: .06em; }
+.circuit-grid strong { font: 800 clamp(16px,1.5vw,22px)/1.15 var(--display); letter-spacing: -.04em; }
+.circuit-grid .track-drawing { width: 100%; height: 72px; grid-column: 1/-1; color: var(--red-dark); }
+.circuit-grid [aria-pressed="true"] .track-drawing { color: #ff6455; }
+.session-shell .vehicle-profile { background: transparent; margin-top: 0; padding: 16px 0 12px; border-top: 0; }
+.session-shell .vehicle-profile h2 { font-size: clamp(21px,2.25vw,32px); }
+.session-shell .vehicle-facts { gap: 10px 24px; justify-content: space-between; padding: 12px 15px; margin: 12px 0 9px; background: var(--paper-dark); }
+.session-shell .vehicle-facts dd { font-size: 15px; }
+.session-shell .mass-explainer { padding-top: 0; border: 0; }
+.session-shell .mass-explainer:not([open]) { display: inline-block; margin-right: 16px; }
+.session-shell .mass-explainer summary { color: var(--red-dark); font: 600 12px var(--mono); }
+.session-shell .sandbox-options { flex-direction: row-reverse; align-items: center; }
+.session-shell .run-modes { gap: 20px; }
+.session-shell .run-modes button { border: 0; border-bottom: 3px solid transparent; font: 700 16px Inter,sans-serif; padding-inline: 0; color: var(--muted); }
+.session-shell .run-modes button[aria-pressed="true"], .session-shell .run-modes button:hover { border-color: var(--red-dark); background: transparent; color: var(--ink); }
+.session-shell .sandbox-actions .run-button { min-height: 46px; padding-inline: 24px; font-size: 13px; letter-spacing: .04em; }
+.session-shell .sandbox-actions .run-button::after { content: "  →"; padding-left: 12px; }
+.session-shell .vehicle-chooser { min-width: 0; letter-spacing: .09em; }
+.session-shell .setup-summary { background: var(--paper-dark); }
+.session-shell .result-card dl > div:first-child dd { color: var(--red-dark); }
+.session-shell .result-card.alternate dl > div:first-child dd { color: #235675; }
+@media (max-width: 930px) {
+  .circuit-grid { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .session-shell .vehicle-profile .vehicle-chooser { width: 100%; }
+  .circuit-grid small { grid-column: 1/-1; }
+}
+@media (max-width: 740px) {
+  .session-shell .circuit-hero { grid-template-columns: 1fr; margin-top: 12px; }
+  .circuit-info { padding-block: 14px; }
+  .circuit-buttons { margin-top: 14px; }
+  .circuit-print { height: 182px; }
+  .circuit-picker header { padding: 12px; grid-template-columns: 1fr auto; }
+  .circuit-picker header button { grid-column: 2; }
+  .circuit-picker header input { grid-column: 1/-1; font-size: 16px; }
+  .circuit-picker section { padding: 12px; }
+  .circuit-grid { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .circuit-grid button { padding: 9px; }
+  .circuit-grid .track-drawing { height: 60px; }
+  .session-shell .sandbox-options { flex-direction: column-reverse; align-items: stretch; }
+  .session-shell .view-modes button { flex: 1; }
+  .session-shell .run-modes { gap: 10px; }
+  .session-shell .run-modes button { flex: auto; font-size: 14px; }
+  .session-shell .sandbox-actions .run-button { flex: 1; }
+}
+@media (max-width: 420px) {
+  .circuit-meta { font-size: 10px; }
+  .circuit-meta span::before { margin-inline: 5px; }
+  .plate-venue, .plate-start { font-size: 9px; letter-spacing: 0; }
+  .circuit-grid span { font-size: 9px; }
+  .circuit-picker header h2 { font-size: 24px; }
+  .session-shell .vehicle-facts { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; }
+  .session-shell .vehicle-facts dd { font-size: 13px; }
+}
+
+.wordmark { display: flex; gap: 9px; align-items: center; text-transform: none; font: italic 800 23px var(--display); letter-spacing: -.06em; }
+.wordmark span { width: 18px; height: 16px; transform: skew(-25deg); background: repeating-linear-gradient(90deg,#ff4b37 0 4px,transparent 4px 7px); }
+.pit-bar-inner { min-height: 49px; }
+.garage { display: flex; gap: 6px; }
+.garage button { display: flex; padding: 9px 14px; align-items: center; gap: 9px; background: transparent; border: 1px solid var(--rule); font: 700 13px var(--mono); color: var(--ink); }
+.garage button[aria-pressed="true"] { color: var(--paper); background: var(--ink); border-color: var(--ink); }
+.garage button:hover { border-color: var(--red-dark); }
+@media (max-width: 740px) {
+  .garage { width: 100%; }
+  .garage button { flex: 1; justify-content: center; }
+  .session-shell .sandbox-driver-pickers { display: contents; }
+  .session-shell .sandbox-driver-pickers > label:last-child:not(:first-child) { grid-row: auto; order: 2; }
+  .session-shell .setup-controls.alternate, .session-shell .setup-summary.alternate { order: 3; }
+  .session-shell .sandbox-actions { order: 4; }
+  .session-shell .setup-hints { order: -1; }
+  .session-shell .sandbox-options { order: -2; }
+}

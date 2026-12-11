@@ -6,7 +6,7 @@ import { deltaAtSharedDistance, firstPassages, passageTime } from "./lapDelta";
 import { wheelGripCapacityN, type GripConfig } from "./sandboxDynamics";
 import type { ReplayFrame, SandboxRun } from "./sandboxSimulation";
 
-type Point = [number, number];
+type Point = readonly [number, number];
 export type Frame = ReplayFrame;
 export type Run = {
   carId?: string;

@@ -257,3 +257,11 @@ Run `npm run compare:planners` in `frontend`. Each entry is one deterministic ce
 | Oval 100×60 | RB19 preset | 0:24.026 | 0:18.535 |
 
 The Silverstone RB19 preset spent 39.8 s at ≥5% braking versus 24.8 s previously, despite peak speed increasing from 315.0 to 316.2 km/h. The 80% run completed without retraining. These tests check simulation behaviour only.
+
+## 2026 circuits and session UI
+
+- **Use the [23-round calendar](https://www.formula1.com/en/racing/2026).** Round 16 runs at [Sepang](https://www.formula1.com/en/latest/article/formula-1-and-fia-confirm-malaysia-will-join-the-2026-calendar-as-host-venue-for-the-bahrain-grand-prix.6lL7vjFEM2VVynRHvg1TCf). Group Sakhir and Jeddah with the extra layouts so calendar numbering stays accurate.
+- **Build tracks from compact centreline files.** Keep Silverstone and Monaco, use [Madrid’s municipal data](docs/madrid.md) and [MIT-licensed GeoJSON](frontend/public/circuits/source/README.md) elsewhere. New layouts assume a 12 m width, flat surfaces and approximate timing lines.
+- **Follow local track progress through crossings.** Project within neighbouring segments and check the driven branch every 0.5 m or less. This keeps Suzuka’s bridge from switching the car onto another section of road.
+- **Preview before running.** A searchable gallery, round navigation, shareable circuit links and illustrated car buttons make it easier to switch sessions. Precompute outlines so opening the picker does not load 27 complete simulations.
+- **Test every venue with both presets.** Both cars completed all 23 rounds plus four extra courses on the centreline. The smoke test checks completion and distance, while separate tests cover bridge continuity and gallery consistency.

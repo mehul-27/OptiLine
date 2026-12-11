@@ -6,11 +6,14 @@ import { DriverLab } from "./DriverLab";
 import type { CornerMemory, DriverTrainingMode, DriverTrialSummary, DriverTuning } from "./driverTraining";
 import { loadDriverRoster, saveDriverRoster, type DriverProfile } from "./driverProfiles";
 import { LINE_STRATEGIES, type LineStrategy } from "./lineStrategies";
-import { SANDBOX_TRACKS } from "./sandboxTracks";
+import { VehicleMarker } from "./VehicleMarker";
+import { CircuitBrowser } from "./CircuitBrowser";
+import { buildCircuitFixture } from "./circuitFixture";
+import { DEFAULT_TRACK, SANDBOX_TRACKS } from "./sandboxTracks";
 import type { SandboxFixture, SandboxRun as WorkerRun, SandboxVehiclePreset as CarPreset } from "./sandboxSimulation";
 import type { SandboxWorkerRequest, SandboxWorkerResponse } from "./sandbox.worker";
 
-type Fixture = Omit<SandboxFixture, "track"> & { track: Replay["track"] };
+type Fixture = SandboxFixture;
 type SandboxRun = Run & { massKg: number };
 type SimulationResult = { replay: Replay; runs: [SandboxRun, ...SandboxRun[]]; id: number; ballastOnly: boolean };
 type RunMode = "single" | "compare" | "driver";
@@ -168,7 +171,10 @@ function DriverPicker({ label, value, profiles, onChange, disabled }: {
 
 export function Sandbox() {
   const [fixture, setFixture] = useState<Fixture | null>(null);
-  const [track, setTrack] = useState<SandboxTrack>(SANDBOX_TRACKS[0]);
+  const [track, setTrack] = useState<SandboxTrack>(() => {
+    const requested = new URLSearchParams(window.location.search).get("track");
+    return SANDBOX_TRACKS.find(item => item.id === requested) ?? DEFAULT_TRACK;
+  });
   const [loadError, setLoadError] = useState("");
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [advanced, setAdvanced] = useState(false);
@@ -252,6 +258,9 @@ export function Sandbox() {
   }
 
   function chooseTrack(next: SandboxTrack) {
+    const url = new URL(window.location.href);
+    url.searchParams.set("track", next.id);
+    window.history.replaceState(null, "", url);
     setTrack(next);
     setFixture(null);
     setLoadError("");
@@ -292,10 +301,20 @@ export function Sandbox() {
   useEffect(() => endTask, []);
   useEffect(() => {
     const request = new AbortController();
-    const fixtureUrl = `${import.meta.env.BASE_URL}sandbox/${track.file}`;
-    fetch(fixtureUrl, { signal: request.signal }).then(async (response) => {
+    async function read<T>(file: string): Promise<T> {
+      const response = await fetch(import.meta.env.BASE_URL + file, { signal: request.signal });
       if (!response.ok) throw new Error(`Unable to load ${track.name} (HTTP ${response.status})`);
-      const data = await response.json() as Fixture;
+      return response.json();
+    }
+    async function loadTrack() {
+      if (track.file) return read<Fixture>(`sandbox/${track.file}`);
+      const [geometry, template] = await Promise.all([
+        read<Parameters<typeof buildCircuitFixture>[0]>(`circuits/${track.id}.json`),
+        read<Fixture>("sandbox/silverstone.json"),
+      ]);
+      return buildCircuitFixture(geometry, template, { trackId: track.id });
+    }
+    loadTrack().then(data => {
       const length = data.baselinePath?.samples.at(-1)?.s;
       const preset = data.vehiclePresets?.[defaultCarId];
       if (data.schemaVersion !== 1 || data.trackId !== track.id ||
@@ -424,29 +443,18 @@ export function Sandbox() {
   }
 
   return (
-    <main className="shell">
-      <div className="masthead sandbox-masthead">
-        <div>
-          <div className="eyebrow"><span className="checker" aria-hidden="true" /> {track.name} test session</div>
-          <h1>Live <em>Sandbox.</em></h1>
-        </div>
-        <div className="sandbox-session">
-          <label className="vehicle-chooser">Track
-            <select value={track.id} onChange={(event) => {
-              const next = SANDBOX_TRACKS.find((item) => item.id === event.target.value);
-              if (next) chooseTrack(next);
-            }} disabled={progress !== null}>
-              {SANDBOX_TRACKS.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-            </select>
-          </label>
-          <div className="session-meta"><span>Model <strong>Four-wheel dynamics</strong></span><span>Controller <strong>Grip-aware path following</strong></span></div>
-        </div>
-      </div>
-      {car ? <VehicleProfile car={car} selection={<label className="vehicle-chooser">Car
-        <select value={carId} onChange={(event) => chooseCar(event.target.value)} disabled={progress !== null}>
-          {Object.entries(fixture?.vehiclePresets ?? {}).map(([id, preset]) => <option value={id} key={id}>{preset.name}</option>)}
-        </select>
-      </label>} /> : <div className="load-state vehicle-loading" role={loadError ? "alert" : "status"}>
+    <main className="shell session-shell">
+      <CircuitBrowser track={track} fixture={fixture} onChange={chooseTrack} disabled={progress !== null} />
+      {car ? <VehicleProfile car={car} selection={<div className="garage" role="group" aria-label="Car">
+        {Object.entries(fixture?.vehiclePresets ?? {}).map(([id, preset]) =>
+          <button type="button" key={id} aria-pressed={id === carId} title={preset.name} disabled={progress !== null}
+            onClick={() => { if (id !== carId) chooseCar(id); }}>
+            <svg width="46" height="24" viewBox="-14 -8 28 16" aria-hidden="true">
+              <VehicleMarker carId={id} color={id === carId ? "#ff4b37" : "#736b60"} />
+            </svg>
+            {id === defaultCarId ? "MX-5" : id === "red-bull-rb19-2023" ? "RB19" : preset.name}
+          </button>)}
+      </div>} /> : <div className="load-state vehicle-loading" role={loadError ? "alert" : "status"}>
         <p>{loadError || `Loading ${track.name}…`}</p>
         {loadError && <button type="button" onClick={() => { setLoadError(""); setLoadAttempt(loadAttempt + 1); }}>Try again</button>}
       </div>}
