@@ -19,18 +19,21 @@ type Comparison = { replay: Replay; runs: [Run, Run]; id: number };
 
 const caps = [12, 16, 20, 24, 28, 32];
 const gripOptions = [0.4, 0.55, 0.7, 0.85, 1, 1.2];
+const downforceOptions = [{ area: 0, label: "Off" }, { area: 1.4, label: "Low" }, { area: 2.8, label: "High" }];
 const dragSetups = { standard: "Standard drag", low_drag: "Low drag" } as const;
 type DragSetup = keyof typeof dragSetups;
 const fixtureUrl = `${import.meta.env.BASE_URL}sandbox/silverstone.json`;
 
-function SetupControls({ run, cap, drag, grip, onCap, onDrag, onGrip, disabled }: {
+function SetupControls({ run, cap, drag, grip, downforce, onCap, onDrag, onGrip, onDownforce, disabled }: {
   run: "A" | "B";
   cap: number;
   drag: DragSetup;
   grip: number;
+  downforce: number;
   onCap: (value: number) => void;
   onDrag: (value: DragSetup) => void;
   onGrip: (value: number) => void;
+  onDownforce: (value: number) => void;
   disabled: boolean;
 }) {
   return (
@@ -51,12 +54,18 @@ function SetupControls({ run, cap, drag, grip, onCap, onDrag, onGrip, disabled }
           {gripOptions.map((value) => <option key={value} value={value}>{value.toFixed(2)}</option>)}
         </select>
       </label>
+      <label>Downforce
+        <select value={downforce} aria-describedby="downforce-help" onChange={(event) => onDownforce(Number(event.target.value))}>
+          {downforceOptions.map(({ area, label }) => <option key={area} value={area}>{label}</option>)}
+        </select>
+      </label>
     </fieldset>
   );
 }
 
 function metrics(run: Run) {
   const peakSpeedMps = Math.max(...run.frames.map((frame) => frame[4]));
+  const peakDownforceN = Math.max(...run.frames.map((frame) => frame[11] ?? 0));
   let brakeTime = 0;
   let gripLimitTime = 0;
   let peakGripUnderBraking = 0;
@@ -77,14 +86,21 @@ function metrics(run: Run) {
   const result = run.lapTime !== null
     ? `${run.lapTime.toFixed(3)}\u00a0s`
     : run.outcome === "off_track" ? "Off track" : "Time limit";
-  return { peakSpeedMps, brakeTime, capThrottle, gripLimitTime, peakGripUnderBraking, result };
+  return { peakSpeedMps, peakDownforceN, brakeTime, capThrottle, gripLimitTime, peakGripUnderBraking, result };
+}
+
+function setupLabel(drag: DragSetup, grip: number, downforce: number): string {
+  const aero = downforceOptions.find(({ area }) => area === downforce)?.label ?? "Custom";
+  return `${dragSetups[drag]} · Grip ${grip.toFixed(2)} · Downforce ${aero.toLowerCase()}`;
 }
 
 export function Sandbox() {
   const [capA, setCapA] = useState(32);
   const [capB, setCapB] = useState(32);
-  const [gripA, setGripA] = useState(0.55);
-  const [gripB, setGripB] = useState(1);
+  const [gripA, setGripA] = useState(0.7);
+  const [gripB, setGripB] = useState(0.7);
+  const [downforceA, setDownforceA] = useState(0);
+  const [downforceB, setDownforceB] = useState(2.8);
   const [setupA, setSetupA] = useState<DragSetup>("standard");
   const [setupB, setSetupB] = useState<DragSetup>("standard");
   const [progress, setProgress] = useState<number | null>(null);
@@ -138,8 +154,8 @@ export function Sandbox() {
           setError(data.message);
           return;
         }
-        const a = { ...data.runs[0], label: `A · ${formatSpeed(capA)}`, setupLabel: `${dragSetups[setupA]} · Grip ${gripA.toFixed(2)}` };
-        const b = { ...data.runs[1], label: `B · ${formatSpeed(capB)}`, setupLabel: `${dragSetups[setupB]} · Grip ${gripB.toFixed(2)}` };
+        const a = { ...data.runs[0], label: `A · ${formatSpeed(capA)}`, setupLabel: setupLabel(setupA, gripA, downforceA) };
+        const b = { ...data.runs[1], label: `B · ${formatSpeed(capB)}`, setupLabel: setupLabel(setupB, gripB, downforceB) };
         setResult({
           id: ++sequence.current,
           runs: [a, b],
@@ -153,6 +169,7 @@ export function Sandbox() {
       worker.postMessage({
         type: "simulate", fixture, caps: [capA, capB],
         setupIds: [setupA, setupB], grips: [gripA, gripB],
+        downforceAreas: [downforceA, downforceB],
       });
     } catch (reason) {
       if (request.signal.aborted) return;
@@ -175,9 +192,10 @@ export function Sandbox() {
         <div className="setup-hints">
           <p id="drag-help"><strong>Drag</strong> Low drag cuts air resistance, so the car needs less throttle to hold speed.</p>
           <p id="grip-help"><strong>Tyre grip</strong> Higher grip lets the car brake harder and carry more speed through corners.</p>
+          <p id="downforce-help"><strong>Downforce</strong> Air presses the car into the track. The effect gets stronger at speed and gives the tyres more grip.</p>
         </div>
-        <SetupControls run="A" cap={capA} drag={setupA} grip={gripA} onCap={setCapA} onDrag={setSetupA} onGrip={setGripA} disabled={progress !== null} />
-        <SetupControls run="B" cap={capB} drag={setupB} grip={gripB} onCap={setCapB} onDrag={setSetupB} onGrip={setGripB} disabled={progress !== null} />
+        <SetupControls run="A" cap={capA} drag={setupA} grip={gripA} downforce={downforceA} onCap={setCapA} onDrag={setSetupA} onGrip={setGripA} onDownforce={setDownforceA} disabled={progress !== null} />
+        <SetupControls run="B" cap={capB} drag={setupB} grip={gripB} downforce={downforceB} onCap={setCapB} onDrag={setSetupB} onGrip={setGripB} onDownforce={setDownforceB} disabled={progress !== null} />
         <div className="sandbox-actions">
           <button className="run-button" type="submit" disabled={progress !== null}>Run comparison</button>
           {progress !== null && <button type="button" className="cancel-run" onClick={() => { endTask(); setProgress(null); }}>Cancel</button>}
@@ -191,7 +209,7 @@ export function Sandbox() {
       {result ? <>
         <div className="comparison-results" aria-label="Lap comparison results">
           {result.runs.map((run, index) => {
-            const { peakSpeedMps, brakeTime, capThrottle, gripLimitTime, peakGripUnderBraking, result: lapResult } = metrics(run);
+            const { peakSpeedMps, peakDownforceN, brakeTime, capThrottle, gripLimitTime, peakGripUnderBraking, result: lapResult } = metrics(run);
             const otherTime = result.runs[1 - index].lapTime;
             const gap = run.lapTime !== null && otherTime !== null ? run.lapTime - otherTime : null;
             return (
@@ -207,6 +225,7 @@ export function Sandbox() {
                   <div><dt>At-cap throttle</dt><dd>{capThrottle === null ? "—" : `${capThrottle.toFixed(1)}%`}</dd></div>
                   <div><dt>Peak grip under braking</dt><dd>{brakeTime > 0 ? `${(peakGripUnderBraking * 100).toFixed(1)}%` : "—"}</dd></div>
                   <div><dt>Grip used ≥ 95%</dt><dd>{gripLimitTime.toFixed(1)}&nbsp;s</dd></div>
+                  <div className="aero-result"><dt>Peak downforce</dt><dd>{(peakDownforceN / 1000).toFixed(2)}&nbsp;kN</dd></div>
                 </dl>
               </section>
             );

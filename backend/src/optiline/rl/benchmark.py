@@ -20,6 +20,7 @@ from optiline.core.planning.path import build_baseline_path
 from optiline.core.planning.speed_profile import build_grip_speed_profile, build_speed_profile
 from optiline.core.track.schema import Track
 from optiline.core.vehicle.config import VEHICLE_SCHEMA_VERSION, VehicleConfig
+from optiline.core.vehicle.downforce import DownforceConfig
 from optiline.core.vehicle.dynamic_config import DynamicVehicleConfig
 from optiline.core.vehicle.dynamic_state import DynamicVehicleState
 from optiline.core.vehicle.road_load import RoadLoadConfig
@@ -180,11 +181,13 @@ class DynamicCentrelineController:
         tyre_grip: TyreGripConfig,
         *,
         road_load: RoadLoadConfig | None = None,
+        downforce: DownforceConfig | None = None,
         reserve_fraction: float = 0.40,
         sample_count: int = _PATH_SAMPLE_COUNT,
     ) -> None:
         self._vehicle = vehicle
         self._road_load = road_load
+        self._downforce = downforce
         self._path = build_baseline_path(track, sample_count=sample_count)
         self._profile = build_grip_speed_profile(
             self._path,
@@ -192,6 +195,7 @@ class DynamicCentrelineController:
             tyre_grip,
             reserve_fraction=reserve_fraction,
             road_load=road_load,
+            downforce=downforce,
         )
         self._profile_s = np.asarray([sample.s_m for sample in self._profile.samples])
         self._profile_speeds = np.asarray([sample.speed_mps for sample in self._profile.samples])

@@ -21,6 +21,12 @@ class TyreGripConfig(BaseModel):
         lt=1.0,
         allow_inf_nan=False,
     )
+    center_of_gravity_height_m: float = Field(
+        default=0.0,
+        alias="centerOfGravityHeightM",
+        ge=0.0,
+        allow_inf_nan=False,
+    )
 
     @model_validator(mode="after")
     def check_version(self) -> TyreGripConfig:

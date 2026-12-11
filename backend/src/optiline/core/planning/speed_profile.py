@@ -9,6 +9,7 @@ import numpy as np
 from optiline.core.planning.config import PLANNING_SCHEMA_VERSION, PlanningLimits
 from optiline.core.planning.contracts import BaselinePath, SpeedProfile, SpeedProfileSample
 from optiline.core.planning.lap_time import compute_lap_time
+from optiline.core.vehicle.downforce import DownforceConfig
 from optiline.core.vehicle.dynamic_config import DynamicVehicleConfig
 from optiline.core.vehicle.road_load import RoadLoadConfig
 from optiline.core.vehicle.tyre_grip import TyreGripConfig
@@ -138,6 +139,7 @@ def build_grip_speed_profile(
     *,
     reserve_fraction: float = 0.40,
     road_load: RoadLoadConfig | None = None,
+    downforce: DownforceConfig | None = None,
     max_iterations: int = 1000,
 ) -> SpeedProfile:
     """Build a cyclic profile with a combined lateral/longitudinal grip limit.
@@ -173,19 +175,28 @@ def build_grip_speed_profile(
     if np.any(~np.isfinite(curvature)):
         raise ValueError("path curvature must be finite")
 
-    grip_limit = reserve_fraction * tyre_grip.mu * tyre_grip.gravity_mps2
-    speeds = np.full(count, vehicle.max_speed_mps, dtype=np.float64)
-    curved = curvature > 0.0
-    speeds[curved] = np.minimum(
-        speeds[curved],
-        np.sqrt(grip_limit / curvature[curved]),
+    base_grip = reserve_fraction * tyre_grip.mu * tyre_grip.gravity_mps2
+    downforce_accel_coefficient = (
+        0.5 * downforce.air_density_kg_m3 * downforce.coefficient_area_m2 / vehicle.mass_kg
+        if downforce is not None
+        else 0.0
     )
+
+    def grip_limit(speed: float) -> float:
+        aero_acceleration = downforce_accel_coefficient * speed * speed
+        return base_grip + reserve_fraction * tyre_grip.mu * aero_acceleration
+
+    speeds = np.full(count, vehicle.max_speed_mps, dtype=np.float64)
+    for index, curve in enumerate(curvature):
+        effective_curve = curve - reserve_fraction * tyre_grip.mu * downforce_accel_coefficient
+        if effective_curve > 0.0:
+            speeds[index] = min(speeds[index], math.sqrt(base_grip / effective_curve))
     if np.any(speeds <= 0.0) or np.any(~np.isfinite(speeds)):
         raise ValueError("grip speed profile has invalid initial speed caps")
 
     def longitudinal_capacity(speed: float, curve: float) -> float:
         lateral = speed * speed * curve
-        return math.sqrt(max(0.0, grip_limit * grip_limit - lateral * lateral))
+        return math.sqrt(max(0.0, grip_limit(speed) ** 2 - lateral * lateral))
 
     for _ in range(max_iterations):
         changed = False
@@ -241,12 +252,13 @@ def build_grip_speed_profile(
         max_speed_mps=vehicle.max_speed_mps,
         max_longitudinal_acceleration_mps2=vehicle.max_acceleration_mps2,
         max_braking_deceleration_mps2=vehicle.max_braking_mps2,
-        max_lateral_acceleration_mps2=grip_limit,
+        max_lateral_acceleration_mps2=grip_limit(vehicle.max_speed_mps),
         source_vehicle_name=vehicle.name,
         source_vehicle_schema_version=vehicle.schema_version,
         lateral_limit_source=(
-            f"illustrative static friction circle uses {reserve_fraction:.0%} "
-            "of nominal grip; not a measured tire property"
+            f"illustrative friction circle uses {reserve_fraction:.0%} of nominal grip"
+            + (" plus speed-dependent downforce" if downforce is not None else "")
+            + "; not a measured tire property"
         ),
     )
     timing = compute_lap_time(path, closed_speeds.tolist())

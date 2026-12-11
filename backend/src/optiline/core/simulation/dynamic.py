@@ -58,6 +58,7 @@ from dataclasses import dataclass
 
 from optiline.core.simulation.kinematic import normalize_angle_rad, step_kinematic_bicycle
 from optiline.core.vehicle.config import VEHICLE_SCHEMA_VERSION, VehicleConfig
+from optiline.core.vehicle.downforce import DownforceConfig
 from optiline.core.vehicle.dynamic_config import (
     DynamicSimulationConfig,
     DynamicVehicleConfig,
@@ -156,6 +157,8 @@ def _clip_friction_circle(
     limit_n: float,
 ) -> tuple[float, float, float]:
     force_norm = math.hypot(longitudinal_force_n, lateral_force_n)
+    if limit_n <= 0.0:
+        return 0.0, 0.0, 0.0
     if force_norm > limit_n:
         scale = limit_n / force_norm
         return longitudinal_force_n * scale, lateral_force_n * scale, 1.0
@@ -169,6 +172,7 @@ def _combined_tire_forces(
     control: VehicleControl,
     config: DynamicVehicleConfig,
     tyre_grip: TyreGripConfig,
+    downforce: DownforceConfig | None = None,
 ) -> tuple[float, float, float, float, float, float]:
     """Return clipped local Fx/Fy for both axles plus peak force utilization."""
     v_x_safe = max(v_x, 0.0)
@@ -180,21 +184,31 @@ def _combined_tire_forces(
     rear_lateral = config.rear_cornering_stiffness_n_per_rad * -rear_beta
 
     front_share = tyre_grip.front_static_load_fraction
-    front_normal_n = config.mass_kg * tyre_grip.gravity_mps2 * front_share
-    rear_normal_n = config.mass_kg * tyre_grip.gravity_mps2 * (1.0 - front_share)
-    friction_front_n = tyre_grip.mu * front_normal_n
-    friction_rear_n = tyre_grip.mu * rear_normal_n
-    commanded_longitudinal_n = config.mass_kg * control.longitudinal_acceleration_mps2
-    front_longitudinal, front_lateral, front_utilization = _clip_friction_circle(
-        front_share * commanded_longitudinal_n,
+    requested_front_n = front_share * config.mass_kg * control.longitudinal_acceleration_mps2
+    requested_rear_n = (1.0 - front_share) * config.mass_kg * control.longitudinal_acceleration_mps2
+    front_normal_n, rear_normal_n = _axle_loads_from_demands(
+        v_x,
+        control,
+        config,
+        tyre_grip,
+        downforce,
         front_lateral,
-        friction_front_n,
-    )
-    rear_longitudinal, rear_lateral, rear_utilization = _clip_friction_circle(
-        (1.0 - front_share) * commanded_longitudinal_n,
         rear_lateral,
-        friction_rear_n,
+        requested_front_n,
+        requested_rear_n,
     )
+    front = _clip_friction_circle(
+        requested_front_n,
+        front_lateral,
+        tyre_grip.mu * front_normal_n,
+    )
+    rear = _clip_friction_circle(
+        requested_rear_n,
+        rear_lateral,
+        tyre_grip.mu * rear_normal_n,
+    )
+    front_longitudinal, front_lateral, front_utilization = front
+    rear_longitudinal, rear_lateral, rear_utilization = rear
     return (
         front_longitudinal,
         front_lateral,
@@ -205,13 +219,92 @@ def _combined_tire_forces(
     )
 
 
+def _axle_loads_from_demands(
+    v_x: float,
+    control: VehicleControl,
+    config: DynamicVehicleConfig,
+    tyre_grip: TyreGripConfig,
+    downforce: DownforceConfig | None,
+    front_lateral_n: float,
+    rear_lateral_n: float,
+    requested_front_longitudinal_n: float,
+    requested_rear_longitudinal_n: float,
+) -> tuple[float, float]:
+    """Compute two-pass quasi-static axle loads from tire-force demands."""
+    front_share = tyre_grip.front_static_load_fraction
+    static_total = config.mass_kg * tyre_grip.gravity_mps2
+    aero_total = downforce.total_downforce_n(max(v_x, 0.0)) if downforce else 0.0
+    front_base = front_share * static_total
+    rear_base = (1.0 - front_share) * static_total
+    if downforce is not None:
+        front_base += aero_total * downforce.front_balance
+        rear_base += aero_total * (1.0 - downforce.front_balance)
+    provisional_front, provisional_rear = (
+        _clip_friction_circle(
+            requested_front_longitudinal_n,
+            front_lateral_n,
+            tyre_grip.mu * front_base,
+        ),
+        _clip_friction_circle(
+            requested_rear_longitudinal_n,
+            rear_lateral_n,
+            tyre_grip.mu * rear_base,
+        ),
+    )
+    cos_steering = math.cos(control.steering_angle_rad)
+    sin_steering = math.sin(control.steering_angle_rad)
+    realized_tire_accel = (
+        provisional_front[0] * cos_steering
+        - provisional_front[1] * sin_steering
+        + provisional_rear[0]
+    ) / config.mass_kg
+    transfer = (
+        config.mass_kg
+        * realized_tire_accel
+        * tyre_grip.center_of_gravity_height_m
+        / config.wheelbase_m
+    )
+    transfer = min(max(transfer, -rear_base), front_base)
+    return front_base - transfer, rear_base + transfer
+
+
+def axle_normal_loads(
+    state: DynamicVehicleState,
+    control: VehicleControl,
+    config: DynamicVehicleConfig,
+    tyre_grip: TyreGripConfig,
+    downforce: DownforceConfig | None = None,
+) -> tuple[float, float]:
+    """Return front/rear normal loads after aero and one transfer pass, in N."""
+    v_x_safe = max(state.v_x_mps, 0.0)
+    front_beta = math.atan2(state.v_y_mps + config.wheelbase_m * state.yaw_rate_radps, v_x_safe)
+    rear_beta = math.atan2(state.v_y_mps, v_x_safe)
+    front_lateral = config.front_cornering_stiffness_n_per_rad * (
+        control.steering_angle_rad - front_beta
+    )
+    rear_lateral = config.rear_cornering_stiffness_n_per_rad * -rear_beta
+    front_share = tyre_grip.front_static_load_fraction
+    return _axle_loads_from_demands(
+        v_x_safe,
+        control,
+        config,
+        tyre_grip,
+        downforce,
+        front_lateral,
+        rear_lateral,
+        front_share * config.mass_kg * control.longitudinal_acceleration_mps2,
+        (1.0 - front_share) * config.mass_kg * control.longitudinal_acceleration_mps2,
+    )
+
+
 def tyre_utilization(
     state: DynamicVehicleState,
     control: VehicleControl,
     config: DynamicVehicleConfig,
     tyre_grip: TyreGripConfig,
+    downforce: DownforceConfig | None = None,
 ) -> tuple[float, float]:
-    """Return pre-step front/rear fractions of each static-load friction circle."""
+    """Return front/rear utilization fractions after transfer and downforce."""
     forces = _combined_tire_forces(
         state.v_x_mps,
         state.v_y_mps,
@@ -219,6 +312,7 @@ def tyre_utilization(
         control,
         config,
         tyre_grip,
+        downforce,
     )
     return forces[4], forces[5]
 
@@ -335,6 +429,7 @@ def _grip_derivative_values(
     control: VehicleControl,
     config: DynamicVehicleConfig,
     tyre_grip: TyreGripConfig,
+    downforce: DownforceConfig | None,
     road_load: RoadLoadConfig | None,
 ) -> _Derivative:
     v_x_safe = max(v_x, 0.0)
@@ -345,7 +440,7 @@ def _grip_derivative_values(
         rear_lateral,
         _,
         _,
-    ) = _combined_tire_forces(v_x, v_y, yaw_rate, control, config, tyre_grip)
+    ) = _combined_tire_forces(v_x, v_y, yaw_rate, control, config, tyre_grip, downforce)
 
     cos_steering = math.cos(control.steering_angle_rad)
     sin_steering = math.sin(control.steering_angle_rad)
@@ -443,11 +538,16 @@ def _kinematic_grip_control(
     control: VehicleControl,
     config: DynamicVehicleConfig,
     tyre_grip: TyreGripConfig | None,
+    speed_mps: float,
+    downforce: DownforceConfig | None,
 ) -> VehicleControl:
     """Keep kinematic low-speed behavior while bounding longitudinal tire demand."""
     if tyre_grip is None:
         return control
-    longitudinal_limit = tyre_grip.mu * tyre_grip.gravity_mps2
+    aero_accel = (
+        downforce.total_downforce_n(speed_mps) / config.mass_kg if downforce is not None else 0.0
+    )
+    longitudinal_limit = tyre_grip.mu * (tyre_grip.gravity_mps2 + aero_accel)
     acceleration = _clamp(
         control.longitudinal_acceleration_mps2,
         -min(config.max_braking_mps2, longitudinal_limit),
@@ -557,6 +657,7 @@ def _rk4_step(
     dt_s: float,
     *,
     tyre_grip: TyreGripConfig | None = None,
+    downforce: DownforceConfig | None = None,
     road_load: RoadLoadConfig | None = None,
 ) -> DynamicVehicleState:
     initial = _vector_from_state(state)
@@ -584,6 +685,7 @@ def _rk4_step(
             control,
             config,
             tyre_grip=tyre_grip,
+            downforce=downforce,
             road_load=road_load,
         )
 
@@ -644,14 +746,23 @@ def step_dynamic_bicycle(
     simulation_config: DynamicSimulationConfig,
     *,
     tyre_grip: TyreGripConfig | None = None,
+    downforce: DownforceConfig | None = None,
     road_load: RoadLoadConfig | None = None,
 ) -> DynamicVehicleState:
     """Advance the dynamic model by one configured fixed step."""
 
     _validate_step(state, control, config)
+    if downforce is not None and tyre_grip is None:
+        raise ValueError("downforce requires tyre_grip so axle loads can be calculated")
     if tyre_grip is not None and simulation_config.integration_method != "rk4":
         raise ValueError("tyre-grip integration requires integration_method='rk4'")
-    kinematic_control = _kinematic_grip_control(control, config, tyre_grip)
+    kinematic_control = _kinematic_grip_control(
+        control,
+        config,
+        tyre_grip,
+        state.v_x_mps,
+        downforce,
+    )
     blend = low_speed_blend_factor(state.v_x_mps, config)
     if blend <= 0.0:
         kinematic, kinematic_yaw_rate = _kinematic_next(
@@ -674,6 +785,7 @@ def step_dynamic_bicycle(
                 config,
                 substep_s,
                 tyre_grip=tyre_grip,
+                downforce=downforce,
                 road_load=road_load,
             )
     elif simulation_config.integration_method == "semi_implicit_euler":
@@ -713,6 +825,7 @@ def run_dynamic_steps(
     simulation_config: DynamicSimulationConfig,
     *,
     tyre_grip: TyreGripConfig | None = None,
+    downforce: DownforceConfig | None = None,
     road_load: RoadLoadConfig | None = None,
 ) -> tuple[DynamicVehicleState, ...]:
     """Run a fixed-step dynamic sequence and return every state."""
@@ -726,6 +839,7 @@ def run_dynamic_steps(
             config,
             simulation_config,
             tyre_grip=tyre_grip,
+            downforce=downforce,
             road_load=road_load,
         )
         states.append(state)

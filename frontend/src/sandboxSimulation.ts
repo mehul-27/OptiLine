@@ -1,7 +1,7 @@
 export type Point = readonly [number, number];
-export type ReplayFrame = [number, number, number, number, number, number, number, number, number?];
+export type ReplayFrame = [number, number, number, number, number, number, number, number, number?, number?, number?, number?];
 
-import { axleUtilization, blendState, dynamicGripStep, lowSpeedBlend, staticGripLateralAccel, wheelbaseM, type DynamicState, type GripConfig } from "./sandboxDynamics.ts";
+import { axleNormalLoads, axleUtilization, blendState, dynamicGripStep, lowSpeedBlend, staticGripLateralAccel, wheelbaseM, type DownforceConfig, type DynamicState, type GripConfig } from "./sandboxDynamics.ts";
 
 export interface SandboxFixture {
   schemaVersion: 1;
@@ -27,6 +27,7 @@ export interface SandboxFixture {
   dynamicVehicle?: import("./sandboxDynamics").DynamicVehicleConfig;
   gripConfig?: GripConfig;
   gripPlannerReserveFraction?: number;
+  downforceConfig?: DownforceConfig;
   setups?: Record<string, RoadLoadConfig>;
   initialState: { x: number; y: number; heading: number; speed: number };
   golden?: unknown;
@@ -49,6 +50,7 @@ export interface SandboxRun {
   speedCapMps: number;
   setupId: string;
   gripMu?: number;
+  downforceAreaM2?: number;
   frames: ReplayFrame[];
 }
 
@@ -66,9 +68,10 @@ const OBSERVATION_CURVATURE_SCALE_M = 10;
 const PROGRESS_INTERVAL_STEPS = 250;
 const GEOMETRY_EPSILON = 1e-10;
 
-function replayFrame(t: number, x: number, y: number, heading: number, speed: number, throttle: number, brake: number, progress: number, utilization?: number): ReplayFrame {
+function replayFrame(t: number, x: number, y: number, heading: number, speed: number, throttle: number, brake: number, progress: number, utilization?: number, loads?: { frontLoadN: number; rearLoadN: number; totalDownforceN: number }): ReplayFrame {
   const base: ReplayFrame = [t, x, y, heading, speed, throttle, brake, progress];
   if (utilization !== undefined) base.push(utilization);
+  if (loads) base.push(loads.frontLoadN, loads.rearLoadN, loads.totalDownforceN);
   return base;
 }
 
@@ -116,18 +119,30 @@ function round(value: number, digits: number): number {
   return Math.round(value * factor) / factor;
 }
 
-function buildSpeedProfile(fixture: SandboxFixture, speedCap: number, gripMu?: number, roadLoad?: RoadLoadConfig): number[] {
+function buildSpeedProfile(fixture: SandboxFixture, speedCap: number, gripMu?: number, roadLoad?: RoadLoadConfig, downforce?: DownforceConfig): number[] {
   const samples = fixture.baselinePath.samples;
   const count = samples.length - 1;
   const distances = samples.slice(0, count).map((sample, index) => samples[index + 1].s - sample.s);
   const reserve = gripMu === undefined ? 1 : fixture.gripPlannerReserveFraction ?? 0.4;
-  const lateralLimit = gripMu !== undefined && fixture.gripConfig
-    ? reserve * staticGripLateralAccel(gripMu, fixture.gripConfig.gravityMps2)
-    : LATERAL_ACCELERATION_MPS2;
+  const gripLimitAtSpeed = (speed: number) => {
+    if (gripMu === undefined || !fixture.gripConfig) return LATERAL_ACCELERATION_MPS2;
+    const downforceAccel = downforce && fixture.dynamicVehicle
+      ? 0.5 * downforce.airDensityKgM3 * downforce.coefficientAreaM2 * speed ** 2 / fixture.dynamicVehicle.massKg
+      : 0;
+    return reserve * gripMu * (fixture.gripConfig.gravityMps2 + downforceAccel);
+  };
   const speeds = samples.slice(0, count).map((sample) => {
-    const curveLimit = sample.curvature === 0
-      ? speedCap
-      : Math.sqrt(lateralLimit / Math.abs(sample.curvature));
+    let curveLimit = speedCap;
+    const curve = Math.abs(sample.curvature);
+    if (curve > 0 && gripMu !== undefined && fixture.gripConfig) {
+      const downforceGain = downforce && fixture.dynamicVehicle
+        ? 0.5 * downforce.airDensityKgM3 * downforce.coefficientAreaM2 / fixture.dynamicVehicle.massKg
+        : 0;
+      const denominator = curve - reserve * gripMu * downforceGain;
+      if (denominator > 0) curveLimit = Math.sqrt(reserve * gripMu * fixture.gripConfig.gravityMps2 / denominator);
+    } else if (curve > 0) {
+      curveLimit = Math.sqrt(LATERAL_ACCELERATION_MPS2 / curve);
+    }
     return Math.min(speedCap, curveLimit);
   });
 
@@ -138,7 +153,7 @@ function buildSpeedProfile(fixture: SandboxFixture, speedCap: number, gripMu?: n
       const lateralDemand = speeds[index] ** 2 * Math.abs(samples[index].curvature);
       const circleLongitudinal = gripMu === undefined || !fixture.gripConfig
         ? fixture.vehicle.maxAccelerationMps2
-        : Math.sqrt(Math.max(0, lateralLimit ** 2 - lateralDemand ** 2));
+        : Math.sqrt(Math.max(0, gripLimitAtSpeed(speeds[index]) ** 2 - lateralDemand ** 2));
       let accelLimit = Math.min(fixture.vehicle.maxAccelerationMps2, circleLongitudinal);
       if (gripMu !== undefined && fixture.gripConfig) {
         accelLimit = Math.max(0, accelLimit - roadLoadAcceleration(speeds[index], roadLoad, fixture.dynamicVehicle?.massKg));
@@ -154,7 +169,7 @@ function buildSpeedProfile(fixture: SandboxFixture, speedCap: number, gripMu?: n
       const lateralDemand = speeds[next] ** 2 * Math.abs(samples[next].curvature);
       const circleLongitudinal = gripMu === undefined || !fixture.gripConfig
         ? fixture.vehicle.maxBrakingMps2
-        : Math.sqrt(Math.max(0, lateralLimit ** 2 - lateralDemand ** 2));
+        : Math.sqrt(Math.max(0, gripLimitAtSpeed(speeds[next]) ** 2 - lateralDemand ** 2));
       let brakeLimit = Math.min(fixture.vehicle.maxBrakingMps2, circleLongitudinal);
       if (gripMu !== undefined && fixture.gripConfig) {
         brakeLimit += roadLoadAcceleration(speeds[next], roadLoad, fixture.dynamicVehicle?.massKg);
@@ -296,6 +311,7 @@ async function simulateRun(
   speedCap: number,
   setupId: string,
   gripMu: number | undefined,
+  downforceAreaM2: number | undefined,
   index: 0 | 1,
   onProgress: (progress: SimulationProgress) => void,
 ): Promise<SandboxRun> {
@@ -311,7 +327,10 @@ async function simulateRun(
   const pathSamples = fixture.baselinePath.samples;
   const pathS = pathSamples.map((sample) => sample.s);
   const roadLoad = roadLoadForSetup(fixture, setupId);
-  const pathSpeed = buildSpeedProfile(fixture, speedCap, gripMu, roadLoad);
+  const downforce = downforceAreaM2 === undefined || !fixture.downforceConfig
+    ? undefined
+    : { ...fixture.downforceConfig, coefficientAreaM2: downforceAreaM2 };
+  const pathSpeed = buildSpeedProfile(fixture, speedCap, gripMu, roadLoad, downforce);
   const vehicle = fixture.vehicle;
   const dynamicVehicle = gripMu === undefined || !fixture.dynamicVehicle
     ? undefined
@@ -321,6 +340,9 @@ async function simulateRun(
     : { ...fixture.gripConfig, mu: gripMu };
   if (gripMu !== undefined && (!dynamicVehicle || !gripConfig || !(gripMu > 0))) {
     throw new Error("Grip simulation requires dynamicVehicle and gripConfig fixture data, plus a positive μ");
+  }
+  if (downforceAreaM2 !== undefined && (!Number.isFinite(downforceAreaM2) || downforceAreaM2 < 0 || !downforce || !gripMu || !dynamicVehicle || !gripConfig)) {
+    throw new Error("Downforce simulation requires a non-negative area and valid dynamic-grip fixture config");
   }
   const gate = fixture.track.gate.line;
   const gateDx = gate[1][0] - gate[0][0];
@@ -340,7 +362,13 @@ async function simulateRun(
   let steps = 0;
   let outcome: SandboxRun["outcome"] = "time_limit";
   let lapTime: number | null = null;
-  const frames: ReplayFrame[] = [replayFrame(0, round(state.x, 3), round(state.y, 3), round(state.heading, 5), round(state.speed, 3), 0, 0, 0, gripMu === undefined ? undefined : 0)];
+  const initialLoads = downforce && dynamicVehicle && gripConfig && gripMu !== undefined
+    ? axleNormalLoads(
+      { x: state.x, y: state.y, heading: state.heading, vx: state.vx ?? state.speed, vy: state.vy ?? 0, yawRate: state.yawRate ?? 0 },
+      { steering: 0, acceleration: 0 }, dynamicVehicle, gripConfig, gripMu, downforce,
+    )
+    : undefined;
+  const frames: ReplayFrame[] = [replayFrame(0, round(state.x, 3), round(state.y, 3), round(state.heading, 5), round(state.speed, 3), 0, 0, 0, gripMu === undefined ? undefined : 0, initialLoads)];
 
   while (steps < fixture.maxSteps) {
     const arcLength = positiveModulo(gripMu === undefined ? progress : projection.s, pathSamples[pathSamples.length - 1].s);
@@ -417,16 +445,22 @@ async function simulateRun(
     );
     let next: State;
     let intervalUtilization = 0;
+    let intervalLoads: { frontLoadN: number; rearLoadN: number; totalDownforceN: number } | undefined;
     if (gripEnabled) {
       const control = { steering, acceleration: commandedAcceleration };
-      const util = axleUtilization(dynamicState, control, dynamicVehicle, gripConfig, gripMu);
+      const util = axleUtilization(dynamicState, control, dynamicVehicle, gripConfig, gripMu, downforce);
       intervalUtilization = Math.max(util.front, util.rear);
+      if (downforce) intervalLoads = axleNormalLoads(dynamicState, control, dynamicVehicle, gripConfig, gripMu, downforce);
       const blend = lowSpeedBlend(dynamicState.vx, dynamicVehicle);
       const dynamicNext = blend <= 0
         ? dynamicState
-        : dynamicGripStep(dynamicState, control, dynamicVehicle, gripConfig, gripMu, fixture.dtS, (speed) => roadLoadAcceleration(speed, roadLoad, dynamicVehicle.massKg));
+        : dynamicGripStep(dynamicState, control, dynamicVehicle, gripConfig, gripMu, fixture.dtS, (speed) => roadLoadAcceleration(speed, roadLoad, dynamicVehicle.massKg), downforce);
+      const kinematicAeroAccel = downforce
+        ? 0.5 * downforce.airDensityKgM3 * downforce.coefficientAreaM2
+          * Math.max(dynamicState.vx, 0) ** 2 / dynamicVehicle.massKg
+        : 0;
       const kinematicAccelLimit = gripConfig && gripMu !== undefined
-        ? gripMu * gripConfig.gravityMps2
+        ? gripMu * (gripConfig.gravityMps2 + kinematicAeroAccel)
         : Infinity;
       const kinematicCommand = Math.max(-kinematicAccelLimit, Math.min(kinematicAccelLimit, commandedAcceleration));
       const kinematicLoad = roadLoadAcceleration(dynamicState.vx, roadLoad, dynamicVehicle.massKg);
@@ -455,7 +489,7 @@ async function simulateRun(
     if (!corridorCoversSegment(movementStart, movementEnd, fixture.track.outer, fixture.track.inner)) {
       outcome = "off_track";
       state = next;
-      frames.push(replayFrame(round(steps * fixture.dtS, 1), round(state.x, 3), round(state.y, 3), round(state.heading, 5), round(state.speed, 3), round(Math.max(longitudinalAction, 0), 3), round(Math.max(-longitudinalAction, 0), 3), round(progress, 3), gripMu === undefined ? undefined : round(intervalUtilization, 6)));
+      frames.push(replayFrame(round(steps * fixture.dtS, 1), round(state.x, 3), round(state.y, 3), round(state.heading, 5), round(state.speed, 3), round(Math.max(longitudinalAction, 0), 3), round(Math.max(-longitudinalAction, 0), 3), round(progress, 3), gripMu === undefined ? undefined : round(intervalUtilization, 6), intervalLoads));
       break;
     }
 
@@ -471,7 +505,7 @@ async function simulateRun(
     }
     state = next;
     projection = nextProjection;
-    frames.push(replayFrame(round(steps * fixture.dtS, 1), round(state.x, 3), round(state.y, 3), round(state.heading, 5), round(state.speed, 3), round(Math.max(longitudinalAction, 0), 3), round(Math.max(-longitudinalAction, 0), 3), round(progress, 3), gripMu === undefined ? undefined : round(intervalUtilization, 6)));
+    frames.push(replayFrame(round(steps * fixture.dtS, 1), round(state.x, 3), round(state.y, 3), round(state.heading, 5), round(state.speed, 3), round(Math.max(longitudinalAction, 0), 3), round(Math.max(-longitudinalAction, 0), 3), round(progress, 3), gripMu === undefined ? undefined : round(intervalUtilization, 6), intervalLoads));
     if (outcome === "lap_complete") break;
 
     if (steps % PROGRESS_INTERVAL_STEPS === 0) {
@@ -487,6 +521,7 @@ async function simulateRun(
     speedCapMps: speedCap,
     setupId,
     ...(gripMu === undefined ? {} : { gripMu }),
+    ...(downforceAreaM2 === undefined ? {} : { downforceAreaM2 }),
     frames,
   };
 }
@@ -577,10 +612,14 @@ export async function simulateBaselineCaps(
   onProgress: (progress: SimulationProgress) => void,
   setupIds: [string, string] = ["standard", "standard"],
   grips?: [number, number],
+  downforceAreas?: [number, number],
 ): Promise<[SandboxRun, SandboxRun]> {
   if (fixture.schemaVersion !== 1) throw new Error("Unsupported sandbox fixture schema");
   if (fixture.centerline.points.length !== fixture.centerline.curvature.length) throw new Error("Centerline curvature length mismatch");
   if (fixture.baselinePath.samples.length < 4) throw new Error("Baseline path is missing");
+  if (grips || downforceAreas) {
+    if (downforceAreas && !grips) throw new Error("Downforce runs also require paired grip values");
+  }
   if (grips) {
     if (grips.some((mu) => !Number.isFinite(mu) || mu <= 0)) {
       throw new Error("Grip values must be finite positive numbers");
@@ -614,12 +653,28 @@ export async function simulateBaselineCaps(
       || grip.frontStaticLoadFraction <= 0 || grip.frontStaticLoadFraction >= 1) {
       throw new Error("Grip simulation requires valid gripConfig schemaVersion 1");
     }
+    if (grip.centerOfGravityHeightM !== undefined
+      && (!Number.isFinite(grip.centerOfGravityHeightM) || grip.centerOfGravityHeightM < 0)) {
+      throw new Error("centerOfGravityHeightM must be finite and non-negative");
+    }
     const reserve = fixture.gripPlannerReserveFraction ?? 0.4;
     if (!Number.isFinite(reserve) || reserve <= 0 || reserve > 1) {
       throw new Error("gripPlannerReserveFraction must be finite and in (0, 1]");
     }
   }
-  const first = await simulateRun(fixture, caps[0], setupIds[0], grips?.[0], 0, onProgress);
-  const second = await simulateRun(fixture, caps[1], setupIds[1], grips?.[1], 1, onProgress);
+  if (downforceAreas) {
+    const config = fixture.downforceConfig;
+    if (!config || config.schemaVersion !== 1
+      || !Number.isFinite(config.coefficientAreaM2) || config.coefficientAreaM2 < 0
+      || !Number.isFinite(config.airDensityKgM3) || config.airDensityKgM3 <= 0
+      || !Number.isFinite(config.frontBalance) || config.frontBalance < 0 || config.frontBalance > 1) {
+      throw new Error("Downforce runs require valid downforceConfig schemaVersion 1");
+    }
+    if (downforceAreas.some((area) => !Number.isFinite(area) || area < 0)) {
+      throw new Error("downforceAreas must contain finite non-negative coefficient areas");
+    }
+  }
+  const first = await simulateRun(fixture, caps[0], setupIds[0], grips?.[0], downforceAreas?.[0], 0, onProgress);
+  const second = await simulateRun(fixture, caps[1], setupIds[1], grips?.[1], downforceAreas?.[1], 1, onProgress);
   return [first, second];
 }

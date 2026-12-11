@@ -5,10 +5,12 @@ import math
 import pytest
 
 from optiline.core.simulation.dynamic import (
+    axle_normal_loads,
     run_dynamic_steps,
     step_dynamic_bicycle,
     tyre_utilization,
 )
+from optiline.core.vehicle.downforce import DownforceConfig
 from optiline.core.vehicle.dynamic_config import DynamicSimulationConfig, DynamicVehicleConfig
 from optiline.core.vehicle.dynamic_state import DynamicVehicleState
 from optiline.core.vehicle.road_load import RoadLoadConfig
@@ -42,6 +44,7 @@ def grip(mu: float = 0.5) -> TyreGripConfig:
         mu=mu,
         gravity_mps2=9.81,
         front_static_load_fraction=0.55,
+        center_of_gravity_height_m=0.45,
     )
 
 
@@ -190,3 +193,89 @@ def test_omitted_or_explicit_none_grip_preserves_legacy_step_exactly() -> None:
         initial, command, config, simulation, tyre_grip=None
     )
     assert omitted == explicit_none
+
+
+def test_axle_loads_conserve_static_weight_and_transfer_under_longitudinal_force() -> None:
+    config = vehicle()
+    parameters = grip(0.7)
+    aero_off = DownforceConfig(
+        schema_version=1,
+        coefficient_area_m2=0.0,
+        front_balance=0.4,
+        air_density_kg_m3=1.225,
+    )
+    initial = state(v_x=20.0)
+    front_static, rear_static = axle_normal_loads(
+        initial, control(), config, parameters, aero_off
+    )
+    assert front_static + rear_static == pytest.approx(
+        config.mass_kg * parameters.gravity_mps2, abs=1e-8
+    )
+
+    acceleration = 2.0
+    front_accel, rear_accel = axle_normal_loads(
+        initial,
+        control(acceleration=acceleration),
+        config,
+        parameters,
+        aero_off,
+    )
+    braking = -2.0
+    front_brake, rear_brake = axle_normal_loads(
+        initial,
+        control(acceleration=braking),
+        config,
+        parameters,
+        aero_off,
+    )
+    transfer_n = (
+        config.mass_kg
+        * abs(acceleration)
+        * parameters.center_of_gravity_height_m
+        / config.wheelbase_m
+    )
+
+    assert front_accel == pytest.approx(front_static - transfer_n, abs=1e-7)
+    assert rear_accel == pytest.approx(rear_static + transfer_n, abs=1e-7)
+    assert front_brake == pytest.approx(front_static + transfer_n, abs=1e-7)
+    assert rear_brake == pytest.approx(rear_static - transfer_n, abs=1e-7)
+    assert front_accel + rear_accel == pytest.approx(front_static + rear_static, abs=1e-8)
+    assert front_brake + rear_brake == pytest.approx(front_static + rear_static, abs=1e-8)
+
+
+def test_downforce_scales_with_speed_squared_and_front_aero_balance() -> None:
+    config = vehicle()
+    parameters = grip(0.7)
+    downforce = DownforceConfig(
+        schema_version=1,
+        coefficient_area_m2=2.8,
+        front_balance=0.4,
+        air_density_kg_m3=1.225,
+    )
+    zero_control = control()
+    low_state = state(v_x=10.0)
+    high_state = state(v_x=20.0)
+    low_front, low_rear = axle_normal_loads(
+        low_state, zero_control, config, parameters, downforce
+    )
+    high_front, high_rear = axle_normal_loads(
+        high_state, zero_control, config, parameters, downforce
+    )
+
+    low_aero_n = downforce.total_downforce_n(10.0)
+    high_aero_n = downforce.total_downforce_n(20.0)
+    assert high_aero_n == pytest.approx(4.0 * low_aero_n)
+    assert low_front == pytest.approx(
+        config.mass_kg * parameters.gravity_mps2 * parameters.front_static_load_fraction
+        + downforce.front_balance * low_aero_n,
+        abs=1e-7,
+    )
+    assert low_rear == pytest.approx(
+        config.mass_kg * parameters.gravity_mps2 * (1 - parameters.front_static_load_fraction)
+        + (1 - downforce.front_balance) * low_aero_n,
+        abs=1e-7,
+    )
+    assert high_front + high_rear == pytest.approx(
+        config.mass_kg * parameters.gravity_mps2 + high_aero_n,
+        abs=1e-7,
+    )

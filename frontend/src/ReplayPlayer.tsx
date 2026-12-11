@@ -3,7 +3,11 @@ import { usePlayback } from "./usePlayback";
 import { formatSpeed } from "./speed";
 
 type Point = [number, number];
-export type Frame = [time: number, x: number, y: number, heading: number, speed: number, throttle: number, brake: number, progress: number, tyreUtilization?: number];
+export type Frame = [
+  time: number, x: number, y: number, heading: number, speed: number,
+  throttle: number, brake: number, progress: number, tyreUtilization?: number,
+  frontLoadN?: number, rearLoadN?: number, downforceN?: number,
+];
 export type Run = {
   label: string;
   outcome: string;
@@ -43,7 +47,8 @@ function getFrame(frames: Frame[], dt: number, time: number): Frame {
   const headingDelta = Math.atan2(Math.sin(after[3] - before[3]), Math.cos(after[3] - before[3]));
   return [
     time, lerp(before[1], after[1]), lerp(before[2], after[2]), before[3] + headingDelta * mix,
-    lerp(before[4], after[4]), after[5], after[6], lerp(before[7], after[7]), after[8],
+    lerp(before[4], after[4]), after[5], after[6], lerp(before[7], after[7]),
+    after[8], after[9], after[10], after[11],
   ];
 }
 
@@ -177,6 +182,21 @@ function SignalMeter({ label, value, kind }: { label: string; value: number; kin
   );
 }
 
+function AxleLoads({ front, rear, downforce }: { front: number; rear: number; downforce: number }) {
+  const frontShare = front / (front + rear) * 100;
+  return (
+    <div className="axle-loads">
+      <div className="telemetry-title">Axle loads <span>Vertical force</span></div>
+      <dl>
+        <div><dt>Front</dt><dd>{(front / 1000).toFixed(2)}&nbsp;kN</dd></div>
+        <div><dt>Rear</dt><dd>{(rear / 1000).toFixed(2)}&nbsp;kN</dd></div>
+        <div><dt>Downforce</dt><dd>{(downforce / 1000).toFixed(2)}&nbsp;kN</dd></div>
+      </dl>
+      <div className="axle-balance" aria-hidden="true"><span style={{ width: `${frontShare}%` }} /></div>
+    </div>
+  );
+}
+
 function TransportIcon({ kind }: { kind: "rewind" | "stop" | "play" | "pause" }) {
   const icons = {
     rewind: "M 3 5 H 5 V 19 H 3 Z M 7 12 L 20 4 V 20 Z",
@@ -235,6 +255,9 @@ export function ReplayPlayer({ replay, run, comparison }: { replay: Replay; run:
             </div>
             {coastingAtCap && <p className="pedal-note">At the speed cap · zero pedal input</p>}
             {holdingCap && <p className="pedal-note">Holding the speed cap with throttle</p>}
+            {frame[9] !== undefined && frame[10] !== undefined && frame[11] !== undefined && (
+              <AxleLoads front={frame[9]} rear={frame[10]} downforce={frame[11]} />
+            )}
             <SpeedTrace run={activeRun} time={time} duration={duration} />
             <CommandTrace frames={activeRun.frames} time={time} duration={duration} />
             <div className="replay-status" role="status">
