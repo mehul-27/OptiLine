@@ -133,3 +133,7 @@ The named-circuit benchmark decisions below describe the original hand-drawn fix
 - **Use pure pursuit steering and plan within 40% of the nominal grip envelope.** The old steering controller ran wide at the first fast corner. The new lookahead and conservative speed targets let both settings complete the test lap.
 - **Check browser runs against the Python reference and compare telemetry along the lap.** Pose and finish agreement establish parity. Speed, pedal commands, and peak axle grip let us inspect where the setup changes the lap. [Dal Bianco et al., *Journal of Automobile Engineering*, 2018](https://doi.org/10.1177/0954407017728158)
 - **Compare μ 0.55 and μ 1.00 at Silverstone with a 32 m/s cap, standard drag, and seed `230000`.** Both finished in 314.497 s and 246.967 s respectively. Peak axle grip under braking was 100.0% and 88.2%.
+
+## Sandbox setup and results
+
+- **Group setup controls by run and keep three metrics per row.** Matching run colours, a lap gap, and consistent spacing make comparisons easier to scan. Show speed in km/h in the interface and use short setup hints so players can experiment immediately.

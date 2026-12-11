@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { usePlayback } from "./usePlayback";
+import { formatSpeed } from "./speed";
 
 type Point = [number, number];
 export type Frame = [time: number, x: number, y: number, heading: number, speed: number, throttle: number, brake: number, progress: number, tyreUtilization?: number];
@@ -124,7 +125,7 @@ function SpeedTrace({ run, time, duration }: { run: Run; time: number; duration:
   const cursor = 6 + 336 * time / duration;
   return (
     <div className="speed-trace">
-      <div className="telemetry-title">Speed trace <span>Cap {(run.speedCapMps * 3.6).toFixed(1)} km/h</span></div>
+      <div className="telemetry-title">Speed trace <span>Cap {formatSpeed(run.speedCapMps)}</span></div>
       <svg viewBox="0 0 348 70" role="img" aria-label="Vehicle speed across the lap with speed cap and replay cursor">
         <line x1="6" x2="342" y1="12" y2="12" className="speed-cap-line" />
         <line x1="6" x2="342" y1="64" y2="64" className="trace-grid" />

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ReplayPlayer, type Replay, type Run } from "./ReplayPlayer";
+import { formatSpeed } from "./speed";
 
 type Fixture = {
   schemaVersion: number;
@@ -22,8 +23,40 @@ const dragSetups = { standard: "Standard drag", low_drag: "Low drag" } as const;
 type DragSetup = keyof typeof dragSetups;
 const fixtureUrl = `${import.meta.env.BASE_URL}sandbox/silverstone.json`;
 
+function SetupControls({ run, cap, drag, grip, onCap, onDrag, onGrip, disabled }: {
+  run: "A" | "B";
+  cap: number;
+  drag: DragSetup;
+  grip: number;
+  onCap: (value: number) => void;
+  onDrag: (value: DragSetup) => void;
+  onGrip: (value: number) => void;
+  disabled: boolean;
+}) {
+  return (
+    <fieldset className={`setup-controls${run === "B" ? " alternate" : ""}`} disabled={disabled}>
+      <legend>Run {run}</legend>
+      <label>Speed cap
+        <select value={cap} onChange={(event) => onCap(Number(event.target.value))}>
+          {caps.map((value) => <option key={value} value={value}>{formatSpeed(value)}</option>)}
+        </select>
+      </label>
+      <label>Drag preset
+        <select value={drag} aria-describedby="drag-help" onChange={(event) => onDrag(event.target.value as DragSetup)}>
+          {Object.entries(dragSetups).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+        </select>
+      </label>
+      <label>Tyre grip
+        <select value={grip} aria-describedby="grip-help" onChange={(event) => onGrip(Number(event.target.value))}>
+          {gripOptions.map((value) => <option key={value} value={value}>{value.toFixed(2)}</option>)}
+        </select>
+      </label>
+    </fieldset>
+  );
+}
+
 function metrics(run: Run) {
-  const peakSpeed = Math.max(...run.frames.map((frame) => frame[4])) * 3.6;
+  const peakSpeedMps = Math.max(...run.frames.map((frame) => frame[4]));
   let brakeTime = 0;
   let gripLimitTime = 0;
   let peakGripUnderBraking = 0;
@@ -42,9 +75,9 @@ function metrics(run: Run) {
     ? 100 * atCap.reduce((sum, frame) => sum + frame[5], 0) / atCap.length
     : null;
   const result = run.lapTime !== null
-    ? `${run.lapTime.toFixed(3)} s`
+    ? `${run.lapTime.toFixed(3)}\u00a0s`
     : run.outcome === "off_track" ? "Off track" : "Time limit";
-  return { peakSpeed, brakeTime, capThrottle, gripLimitTime, peakGripUnderBraking, result };
+  return { peakSpeedMps, brakeTime, capThrottle, gripLimitTime, peakGripUnderBraking, result };
 }
 
 export function Sandbox() {
@@ -105,8 +138,8 @@ export function Sandbox() {
           setError(data.message);
           return;
         }
-        const a = { ...data.runs[0], label: `A · ${capA} m/s`, setupLabel: `${dragSetups[setupA]} · μ ${gripA.toFixed(2)}` };
-        const b = { ...data.runs[1], label: `B · ${capB} m/s`, setupLabel: `${dragSetups[setupB]} · μ ${gripB.toFixed(2)}` };
+        const a = { ...data.runs[0], label: `A · ${formatSpeed(capA)}`, setupLabel: `${dragSetups[setupA]} · Grip ${gripA.toFixed(2)}` };
+        const b = { ...data.runs[1], label: `B · ${formatSpeed(capB)}`, setupLabel: `${dragSetups[setupB]} · Grip ${gripB.toFixed(2)}` };
         setResult({
           id: ++sequence.current,
           runs: [a, b],
@@ -138,37 +171,13 @@ export function Sandbox() {
         </div>
         <div className="session-meta"><span>Model <strong>Dynamic bicycle</strong></span><span>Controller <strong>Grip-aware centreline</strong></span></div>
       </div>
-      <form className="selectors sandbox-controls" onSubmit={simulate}>
-        <label>Run A speed cap
-          <select value={capA} disabled={progress !== null} onChange={(event) => setCapA(Number(event.target.value))}>
-            {caps.map((cap) => <option key={cap} value={cap}>{cap} m/s</option>)}
-          </select>
-        </label>
-        <label>Run A drag preset
-          <select value={setupA} disabled={progress !== null} onChange={(event) => setSetupA(event.target.value as DragSetup)}>
-            {Object.entries(dragSetups).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-          </select>
-        </label>
-        <label>Run A tyre grip
-          <select value={gripA} disabled={progress !== null} onChange={(event) => setGripA(Number(event.target.value))}>
-            {gripOptions.map((grip) => <option key={grip} value={grip}>μ {grip.toFixed(2)}</option>)}
-          </select>
-        </label>
-        <label>Run B speed cap
-          <select value={capB} disabled={progress !== null} onChange={(event) => setCapB(Number(event.target.value))}>
-            {caps.map((cap) => <option key={cap} value={cap}>{cap} m/s</option>)}
-          </select>
-        </label>
-        <label>Run B drag preset
-          <select value={setupB} disabled={progress !== null} onChange={(event) => setSetupB(event.target.value as DragSetup)}>
-            {Object.entries(dragSetups).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-          </select>
-        </label>
-        <label>Run B tyre grip
-          <select value={gripB} disabled={progress !== null} onChange={(event) => setGripB(Number(event.target.value))}>
-            {gripOptions.map((grip) => <option key={grip} value={grip}>μ {grip.toFixed(2)}</option>)}
-          </select>
-        </label>
+      <form className="sandbox-controls" onSubmit={simulate}>
+        <div className="setup-hints">
+          <p id="drag-help"><strong>Drag</strong> Low drag cuts air resistance, so the car needs less throttle to hold speed.</p>
+          <p id="grip-help"><strong>Tyre grip</strong> Higher grip lets the car brake harder and carry more speed through corners.</p>
+        </div>
+        <SetupControls run="A" cap={capA} drag={setupA} grip={gripA} onCap={setCapA} onDrag={setSetupA} onGrip={setGripA} disabled={progress !== null} />
+        <SetupControls run="B" cap={capB} drag={setupB} grip={gripB} onCap={setCapB} onDrag={setSetupB} onGrip={setGripB} disabled={progress !== null} />
         <div className="sandbox-actions">
           <button className="run-button" type="submit" disabled={progress !== null}>Run comparison</button>
           {progress !== null && <button type="button" className="cancel-run" onClick={() => { endTask(); setProgress(null); }}>Cancel</button>}
@@ -182,17 +191,22 @@ export function Sandbox() {
       {result ? <>
         <div className="comparison-results" aria-label="Lap comparison results">
           {result.runs.map((run, index) => {
-            const { peakSpeed, brakeTime, capThrottle, gripLimitTime, peakGripUnderBraking, result: lapResult } = metrics(run);
+            const { peakSpeedMps, brakeTime, capThrottle, gripLimitTime, peakGripUnderBraking, result: lapResult } = metrics(run);
+            const otherTime = result.runs[1 - index].lapTime;
+            const gap = run.lapTime !== null && otherTime !== null ? run.lapTime - otherTime : null;
             return (
               <section className={`result-card ${index === 1 ? "alternate" : ""}`} key={run.label}>
-                <h2>{run.label} <span>{run.setupLabel}</span></h2>
+                <header className="result-heading">
+                  <div><h2>{run.label}</h2><p>{run.setupLabel}</p></div>
+                  {gap !== null && <span className="result-gap">{Math.abs(gap) < 0.0005 ? "Tied" : gap < 0 ? "Fastest lap" : `+${gap.toFixed(3)}\u00a0s`}</span>}
+                </header>
                 <dl>
                   <div><dt>Lap result</dt><dd>{lapResult}</dd></div>
-                  <div><dt>Peak speed</dt><dd>{peakSpeed.toFixed(1)} km/h</dd></div>
-                  <div><dt>Brake command ≥ 5%</dt><dd>{brakeTime.toFixed(1)} s</dd></div>
+                  <div><dt>Peak speed</dt><dd>{formatSpeed(peakSpeedMps)}</dd></div>
+                  <div><dt>Brake ≥ 5%</dt><dd>{brakeTime.toFixed(1)}&nbsp;s</dd></div>
                   <div><dt>At-cap throttle</dt><dd>{capThrottle === null ? "—" : `${capThrottle.toFixed(1)}%`}</dd></div>
                   <div><dt>Peak grip under braking</dt><dd>{brakeTime > 0 ? `${(peakGripUnderBraking * 100).toFixed(1)}%` : "—"}</dd></div>
-                  <div><dt>Grip used ≥ 95%</dt><dd>{gripLimitTime.toFixed(1)} s</dd></div>
+                  <div><dt>Grip used ≥ 95%</dt><dd>{gripLimitTime.toFixed(1)}&nbsp;s</dd></div>
                 </dl>
               </section>
             );
@@ -200,7 +214,7 @@ export function Sandbox() {
         </div>
         <ReplayPlayer key={result.id} replay={result.replay} run={result.runs[0]} comparison={result.runs[1]} />
       </> : progress === null && !error && (
-        <div className="load-state"><p>Choose tyre grip, speed caps, and drag presets for the same Silverstone start.</p></div>
+        <div className="load-state"><p>Change one setting between runs to see what it does to your lap.</p></div>
       )}
       <footer className="page-footer">OptiLine simulation <span>Seed 230000 · 0.1 s timestep</span></footer>
     </main>

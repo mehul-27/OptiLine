@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ReplayPlayer, type Replay } from "./ReplayPlayer";
 import { Sandbox } from "./Sandbox";
+import { formatSpeed } from "./speed";
 
 type CatalogEntry = { id: string; name: string; file: string };
 
@@ -75,10 +76,12 @@ function RecordedReplays() {
           </label>
           <label>Driver
             <select value={runKey} disabled={!active} onChange={(event) => setRunKey(event.target.value)}>
-              {Object.entries(active?.runs ?? {}).map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}
+              {Object.entries(active?.runs ?? {}).map(([key, value]) => (
+                <option key={key} value={key}>{value.label.replace(`${value.speedCapMps} m/s`, formatSpeed(value.speedCapMps))}</option>
+              ))}
             </select>
           </label>
-          {run && <div className="cap-label">Speed cap <strong>{run.speedCapMps} m/s</strong></div>}
+          {run && <div className="cap-label">Speed cap <strong>{formatSpeed(run.speedCapMps)}</strong></div>}
         </div>
         {active && run ? <ReplayPlayer key={`${active.trackId}:${runKey}`} replay={active} run={run} /> :
           <div className="load-state" role={error ? "alert" : "status"}>
