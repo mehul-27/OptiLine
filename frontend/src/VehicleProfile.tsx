@@ -24,7 +24,7 @@ export function VehicleProfile({ car, selection }: { car: VehicleProfileData; se
   return (
     <section className="vehicle-profile" aria-labelledby="vehicle-name">
       <header>
-        <div><span className="vehicle-kicker">Silverstone test car</span><h2 id="vehicle-name">{car.name}</h2></div>
+        <div><span className="vehicle-kicker">Test car</span><h2 id="vehicle-name">{car.name}</h2></div>
         {selection}
       </header>
       <dl className="vehicle-facts">

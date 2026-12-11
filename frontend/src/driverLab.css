@@ -13,10 +13,22 @@
 .driver-lab-heading h2 { margin-top: 3px; font: 800 clamp(25px, 3vw, 36px)/1.05 var(--display); letter-spacing: -.045em; }
 .driver-lab-heading h2 em { color: var(--red-dark); }
 .driver-lab-intro { max-width: 780px; margin-block: 10px 14px; color: var(--muted); font-size: 13px; line-height: 1.45; }
-.driver-reset, .driver-value-reset, .driver-test, .driver-train, .driver-best button {
+.driver-reset, .driver-value-reset, .driver-test, .driver-train, .driver-best button, .driver-roster button {
   min-height: 34px; border: 1px solid var(--ink); padding: 6px 10px; color: var(--ink); background: var(--paper);
   font: 700 10px var(--mono); text-transform: uppercase;
 }
+.driver-roster {
+  display: grid; grid-template-columns: minmax(130px, 1fr) minmax(130px, 1fr) auto;
+  align-items: end; gap: 10px; margin-top: 12px;
+}
+.driver-roster label { display: grid; gap: 5px; color: var(--muted); font: 700 10px var(--mono); text-transform: uppercase; }
+.driver-roster select, .driver-roster input { width: 100%; min-width: 0; height: 38px; }
+.driver-roster input { border: 1px solid var(--ink); padding: 0 9px; background: var(--paper); color: var(--ink); font: 500 14px/1 Inter, sans-serif; }
+.driver-roster button { min-height: 38px; }
+.driver-roster p { grid-column: 1 / -1; color: var(--red-dark); font-size: 12px; }
+.driver-mode-help, .driver-memory { margin-top: 9px; color: var(--muted); font-size: 12px; line-height: 1.4; }
+.driver-memory summary { width: fit-content; color: var(--ink); cursor: pointer; font-weight: 600; }
+.driver-memory ul { margin: 6px 0 0; padding-inline-start: 18px; }
 .driver-tunings { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .driver-tuning { min-width: 0; padding: 10px; border: 1px solid var(--rule); background: var(--paper); }
 .driver-tuning > label:first-child { display: block; }
@@ -41,8 +53,10 @@
 .driver-trials ol { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 14px; margin: 8px 0 0; padding: 0; list-style: none; }
 .driver-trials li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 5px 10px; padding: 6px 0; border-top: 1px solid var(--rule); font: 700 11px var(--mono); }
 .driver-trials li small { color: var(--muted); font: 500 10px var(--mono); }
+.driver-trials li .driver-learning-event { flex-basis: 100%; color: var(--throttle); }
+.driver-trials li .driver-actions { width: auto; }
 .driver-best { align-items: center; margin-top: 10px; padding: 9px; border-left: 4px solid var(--throttle); background: var(--paper); }
 .driver-best p { font-size: 12px; line-height: 1.4; }
 .driver-best p strong { display: block; margin-bottom: 2px; font: 700 10px var(--mono); text-transform: uppercase; }
-@media (max-width: 800px) { .driver-tunings { grid-template-columns: 1fr; } .driver-tuning > p { min-height: 0; } .driver-trials ol { grid-template-columns: 1fr; } }
+@media (max-width: 800px) { .driver-roster, .driver-tunings { grid-template-columns: 1fr; } .driver-tuning > p { min-height: 0; } .driver-trials ol { grid-template-columns: 1fr; } }
 @media (max-width: 520px) { .driver-lab { padding: 10px; } .driver-train-controls { align-items: stretch; } .driver-actions { width: 100%; } .driver-actions button { flex: 1; } .driver-progress { grid-template-columns: 1fr; } .driver-best { align-items: flex-start; flex-direction: column; } }

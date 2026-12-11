@@ -257,6 +257,13 @@ The RL environment must use the same simulation model as validation and optimisa
 - Improve editing, calibration feedback, saving, errors and usability.
 - Acceptance: tracks from different authoring modes produce the same normalised geometry contract.
 
+### M8 — Shared driver leaderboard (planned)
+
+- Rank completed laps in separate leaderboards by track, car, allowed setup, and simulator version. Use a standard start and publish the rules for each category.
+- Submit a named driver configuration and reproduce the lap in an authoritative verifier. Check the track boundaries, start procedure, and finish crossing before recording a time.
+- Link entries to a replay with the driven line, pedals, speed, and learned corner settings so players can see where a driver gained time.
+- Add signed-in profiles and submissions after the local driver workflow and replay verification are stable.
+
 Milestones can be reordered only with a stated reason. Do not implement the entire roadmap in one pass.
 
 ## 11. Testing and quality gates

@@ -7,6 +7,7 @@ const width = 760;
 const height = 390;
 const followWidthM = 270;
 const fullTrackSelection = "full-track";
+const incidentSelection = "incident";
 
 function svgPath(points: readonly Point[]) {
   return points.map(([x, y], index) => `${index ? "L" : "M"}${x.toFixed(2)} ${y.toFixed(2)}`).join(" ");
@@ -47,6 +48,17 @@ function turnViewport(corner: CornerWindow, project: (x: number, y: number) => P
 function containsDistance(corner: CornerWindow, distance: number, trackLength: number) {
   const wrap = (value: number) => ((value % trackLength) + trackLength) % trackLength;
   return wrap(distance - corner.startDistanceM) <= wrap(corner.endDistanceM - corner.startDistanceM);
+}
+
+function nearestCornerAt(corners: CornerWindow[], distance: number, length: number) {
+  const distanceToPoint = (point: number) => {
+    const delta = Math.abs((point - distance) % length);
+    return Math.min(delta, length - delta);
+  };
+  const distanceToCorner = (turn: CornerWindow) => Math.min(distanceToPoint(turn.startDistanceM), distanceToPoint(turn.endDistanceM));
+  return corners.find((turn) => containsDistance(turn, distance, length))
+    ?? corners.reduce<CornerWindow | undefined>((best, turn) =>
+      !best || distanceToCorner(turn) < distanceToCorner(best) ? turn : best, undefined);
 }
 
 function OffsetChart({ primary, alternate, trackLength, current, corner, onDistance }: {
@@ -118,6 +130,26 @@ export function RacingLineMap({ replay, run, frame, otherRun, otherFrame, focus,
   const current = closestSample(activeLine, activeFrame[0], "timeS");
   const currentTurn = analysis.corners.find((turn) => containsDistance(turn, activeFrame[7], analysis.trackLengthM));
   const displayedTurn = corner ?? currentTurn;
+  const incidentFrame = activeRun.outcome === "off_track" ? activeRun.frames.at(-1) : undefined;
+  const incidentSample = incidentFrame
+    ? closestSample(activeLine, incidentFrame[0], "timeS")
+    : undefined;
+  const incident = activeRun.incident;
+  const incidentMode = selection === incidentSelection && incidentFrame !== undefined;
+  const incidentBrake = incident?.brakePct ?? (incidentFrame?.[6] ?? 0) * 100;
+  const incidentTyreUse = incident?.tyreUsePct
+    ?? (incidentFrame?.[8] === undefined ? undefined : incidentFrame[8] * 100);
+  const incidentTurn = incidentSample && nearestCornerAt(analysis.corners, incidentSample.distanceM, analysis.trackLengthM);
+  let incidentHint = "Compare the driven lines here and try a lower speed target through this section.";
+  if (incident && incident.speedKmh > incident.targetSpeedKmh + 5) {
+    incidentHint = "The driver was above its target speed here. Try an earlier brake preview or let corner learning try a lower target.";
+  } else if ((incidentTyreUse ?? 0) >= 95) {
+    incidentHint = incidentBrake >= 5
+      ? "The tyres were near the grip limit while braking. Try slowing earlier in the approach."
+      : "The tyres were near the grip limit. Try a lower target speed through this turn.";
+  } else if ((incident?.steeringPct ?? 0) >= 90) {
+    incidentHint = "The steering command was near full lock. Compare the steering preview and the driven line here.";
+  }
   const apex = corner?.apexByRun[focus];
   const cornerSamples = displayedTurn?.samplesByRun[focus];
   const exitReached = displayedTurn && (activeRun.outcome === "lap_complete" ||
@@ -147,9 +179,10 @@ export function RacingLineMap({ replay, run, frame, otherRun, otherFrame, focus,
   const followDistance = Math.max(8, Math.min(32, activeFrame[4] * 0.7));
   const [cameraX, cameraY] = mesh.project(activeFrame[1] + followDistance * Math.cos(activeFrame[3]),
     activeFrame[2] + followDistance * Math.sin(activeFrame[3]));
-  const view = corner ? turnViewport(corner, mesh.project)
+  const view = incidentMode && incidentFrame ? camera(...mesh.project(incidentFrame[1], incidentFrame[2]), 145 * mesh.scale)
+    : corner ? turnViewport(corner, mesh.project)
     : fullTrack ? camera(width / 2, height / 2, width) : camera(cameraX, cameraY, followWidthM * mesh.scale);
-  const viewLabel = corner ? `${corner.label} driven line and apex markers`
+  const viewLabel = incidentMode ? `${replay.name} off-track close-up` : corner ? `${corner.label} driven line and apex markers`
     : fullTrack ? `${replay.name} full track and driven line` : `${replay.name} lap close-up following the car`;
   const visibleZones = mesh.zones.filter(({ left, top, right, bottom }) =>
     right >= view.left && left <= view.right && bottom >= view.top && top <= view.bottom);
@@ -181,6 +214,12 @@ export function RacingLineMap({ replay, run, frame, otherRun, otherFrame, focus,
       </g>
     </g>;
   };
+  const inspectIncident = () => {
+    if (!incidentFrame) return;
+    setSelection(incidentSelection);
+    setHoveredTurn(null);
+    onSeek(incidentFrame[0], focus);
+  };
   const [a, b] = mesh.gate;
   return (
     <>
@@ -188,9 +227,13 @@ export function RacingLineMap({ replay, run, frame, otherRun, otherFrame, focus,
         <span>Driven line</span>
         {otherRun && <label className="line-sync"><input type="checkbox" checked={matchDistance} onChange={(event) => onMatchDistance(event.target.checked)} /> Match distance</label>}
         <label>View
-          <select value={selection} onChange={(event) => selectCorner(event.target.value)}>
+          <select value={selection === incidentSelection && !incidentMode ? "" : selection} onChange={(event) => {
+            if (event.target.value === incidentSelection) inspectIncident();
+            else selectCorner(event.target.value);
+          }}>
             <option value="">Follow lap</option>
             <option value={fullTrackSelection}>Full track</option>
+            {incidentFrame && <option value={incidentSelection}>Track exit</option>}
             {analysis.corners.map(({ index, label, direction }) => <option key={index} value={String(index)}>{label} · {direction}</option>)}
           </select>
         </label>
@@ -226,6 +269,13 @@ export function RacingLineMap({ replay, run, frame, otherRun, otherFrame, focus,
           <g className="vehicle-markers">
             {focus === "b" ? <>{marker(frame, "a")}{otherFrame && marker(otherFrame, "b")}</> : <>{otherFrame && marker(otherFrame, "b")}{marker(frame, "a")}</>}
           </g>
+          {incidentFrame && (() => {
+            const [x, y] = mesh.project(incidentFrame[1], incidentFrame[2]);
+            return <g className="line-incident-marker" transform={`translate(${x} ${y}) scale(${view.markerScale})`}>
+              <circle r="8" />
+              <path d="M -4 -4 L 4 4 M 4 -4 L -4 4" />
+            </g>;
+          })()}
         </svg>
         {caption && <div className="line-corner-caption">{caption.label} · {caption.direction}</div>}
         {lapDelta !== null && <div className={`map-delta${lapDelta < -0.0005 ? " ahead" : lapDelta > 0.0005 ? " behind" : ""}`} role="group" aria-label="Lap delta, run B versus run A">
@@ -238,6 +288,20 @@ export function RacingLineMap({ replay, run, frame, otherRun, otherFrame, focus,
           {!corner && <><span className="gate-key" /> Start/finish</>}
         </div>
       </div>
+      {incidentFrame && incidentSample && <section className="line-incident" aria-label="Off-track diagnostic">
+        <div>
+          <strong>Off track recorded</strong>
+          <span>{((activeRun.incident?.distanceM ?? incidentSample.distanceM) / 1000).toFixed(2)} km · {incidentTurn ? `${incidentTurn.label} · ${incidentTurn.direction}` : activeRun.incident?.cornerName ?? "between mapped turns"}</span>
+        </div>
+        <p>
+          {incident ? `${incident.speedKmh.toFixed(0)} km/h · target ${incident.targetSpeedKmh.toFixed(0)} km/h` : formatSpeed(incidentSample.speedMps)}
+          {" · "}{Math.round(incidentBrake)}% brake
+          {incident && ` · ${Math.round(incident.steeringPct)}% steering`}
+          {incidentTyreUse !== undefined && ` · ${Math.round(incidentTyreUse)}% tyre grip used`}
+        </p>
+        <button type="button" onClick={inspectIncident}>Inspect track exit</button>
+        <small>{incidentHint}</small>
+      </section>}
       {corner && <div className="corner-readout">
         {apex && cornerSamples?.length ? <>
           <dl>

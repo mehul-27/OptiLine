@@ -4,6 +4,7 @@ import test from "node:test";
 import { limitCombinedTireForce, wheelGripCapacityN } from "../src/sandboxDynamics.ts";
 import { simulateBaselineCaps } from "../src/sandboxSimulation.ts";
 import { trainDriver } from "../src/driverTraining.ts";
+import { deriveCornerWindows } from "../src/sandboxSimulation.ts";
 
 const fixture = JSON.parse(
   readFileSync(new URL("../public/sandbox/silverstone.json", import.meta.url)),
@@ -562,6 +563,58 @@ test("Driver Lab keeps locked settings and ranks complete laps ahead of off-trac
     true, undefined, carId, undefined, 2, [settings, best.settings],
   );
   assert.equal(retest.lapTime, best.run.lapTime);
+});
+
+test("corner learning pauses a failed turn, explores a fresh turn, and preserves exact replay memory", async () => {
+  const carId = "red-bull-rb19-2023";
+  const preset = fixture.vehiclePresets[carId];
+  const settings = {
+    gripUse: preset.gripPlannerReserveFraction,
+    brakingPreviewM: preset.speedPlannerLookaheadM,
+    steeringPreviewS: preset.steeringLookaheadTimeS,
+  };
+  const setup = {
+    speedCapMps: preset.dynamicVehicle.maxSpeedMps,
+    setupId: "standard",
+    grip: preset.defaultGripMu,
+    downforceAreaM2: preset.downforceConfig.coefficientAreaM2,
+    gearSetupId: preset.stockGearSetupId,
+    ballastKg: 0,
+  };
+  const corners = deriveCornerWindows(fixture.baselinePath.samples, fixture.baselinePath.samples.at(-1).s);
+  const riskyTurn = corners.find((corner) => corner.cornerId === "turn-5410");
+  assert.ok(riskyTurn, "fixture has the final high-speed corner");
+  const memory = [{ ...riskyTurn, speedScale: 1.12, saturated: true }];
+  const progress = [];
+  const trained = await trainDriver(
+    fixture, carId, setup, settings, [], 4,
+    (event) => progress.push(event),
+    "learn", memory,
+  );
+
+  assert.equal(trained.trials.length, 4);
+  assert.equal(trained.trials[0].outcome, "off_track");
+  assert.equal(trained.trials[0].incident.cornerId, riskyTurn.cornerId);
+  assert.equal(trained.trials[0].incident.targetSpeedKmh > 0, true);
+  assert.equal(trained.trials[0].incident.steeringPct >= 0, true);
+  assert.equal(trained.trials[0].learningEvent.kind, "target_reduced");
+  assert.equal(trained.trials[0].learnedCornerMemory[0].speedScale, 1.04);
+  assert.equal(trained.trials[0].learnedCornerMemory[0].paused, true);
+  assert.equal(trained.trials[2].outcome, "lap_complete");
+  assert.ok(trained.trials[2].learningEvent.cornerId !== riskyTurn.cornerId);
+  assert.equal(trained.trials[2].cornerMemory.find((item) => item.cornerId === riskyTurn.cornerId).speedScale, 0.96);
+  assert.equal(trained.trials[2].learnedCornerMemory.find((item) => item.cornerId === riskyTurn.cornerId).speedScale, 0.96);
+  assert.ok(trained.trials[2].learnedCornerMemory.some((item) => item.cornerId !== riskyTurn.cornerId && item.speedScale === 1.03));
+  assert.ok(progress.every((event) => event.trial.settings.steeringPreviewS === settings.steeringPreviewS));
+  assert.equal(trained.best.run.outcome, "lap_complete");
+
+  const [, replay] = await simulateBaselineCaps(
+    fixture, [setup.speedCapMps, setup.speedCapMps], () => {}, undefined, undefined, undefined,
+    true, undefined, carId, undefined, 2,
+    [settings, trained.best.settings],
+    [memory, trained.cornerMemory],
+  );
+  assert.equal(replay.lapTime, trained.best.run.lapTime);
 });
 
 test("the original 32 m/s Miata comparison remains reproducible", async () => {

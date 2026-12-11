@@ -3,7 +3,9 @@ import { ReplayPlayer, type Replay, type Run } from "./ReplayPlayer";
 import { formatSpeed } from "./speed";
 import { VehicleProfile, powerToWeight } from "./VehicleProfile";
 import { DriverLab } from "./DriverLab";
-import { validateDriverTuning, type DriverTrialSummary, type DriverTuning } from "./driverTraining";
+import type { CornerMemory, DriverTrialSummary, DriverTuning } from "./driverTraining";
+import { loadDriverRoster, saveDriverRoster, type DriverProfile } from "./driverProfiles";
+import { SANDBOX_TRACKS } from "./sandboxTracks";
 import type { SandboxFixture, SandboxRun as WorkerRun, SandboxVehiclePreset as CarPreset } from "./sandboxSimulation";
 import type { SandboxWorkerRequest, SandboxWorkerResponse } from "./sandbox.worker";
 
@@ -11,7 +13,9 @@ type Fixture = Omit<SandboxFixture, "track"> & { track: Replay["track"] };
 type SandboxRun = Run & { massKg: number };
 type SimulationResult = { replay: Replay; runs: [SandboxRun, ...SandboxRun[]]; id: number; ballastOnly: boolean };
 type RunMode = "single" | "compare" | "driver";
-type DriverSearch = { settings: DriverTuning; adjustable: (keyof DriverTuning)[]; budget: number };
+type DriverSearch = { mode: "tune" | "learn"; settings: DriverTuning; adjustable: (keyof DriverTuning)[]; budget: number };
+type DriverResult = { settings: DriverTuning; cornerMemory: CornerMemory };
+type SandboxTrack = (typeof SANDBOX_TRACKS)[number];
 
 const caps = [12, 16, 20, 24, 28, 32, ...[140, 160, 180, 200, 220, 240, 260, 280, 300, 320].map((kmh) => kmh / 3.6)];
 const gripOptions = [0.4, 0.55, 0.7, 0.85, 1, 1.2];
@@ -19,7 +23,6 @@ const downforceOptions = [{ area: 0, label: "Off" }, { area: 1.4, label: "Low" }
 const dragSetups = { standard: "Standard drag", low_drag: "Low drag" } as const;
 const gearLabels: Record<string, string> = { short: "Short (experimental)", long: "Stock", race: "Silverstone estimate" };
 type DragSetup = keyof typeof dragSetups;
-const fixtureUrl = `${import.meta.env.BASE_URL}sandbox/silverstone.json`;
 const defaultCarId = "mazda-mx5-2024-sport";
 type RunSetup = { cap: number | null; drag: DragSetup; grip: number; downforce: number; gearing: string; ballast: number };
 
@@ -134,19 +137,6 @@ function describeDriver(driver: DriverTuning): string {
   return `${Math.round(driver.gripUse * 100)}% grip target · ${driver.brakingPreviewM} m brake preview · ${driver.steeringPreviewS.toFixed(2)} s steering preview`;
 }
 
-function driverStorageKey(carId: string): string {
-  return `optiline.driver.v1.${carId}`;
-}
-
-function readDriver(carId: string): DriverTuning | null {
-  try {
-    const saved = localStorage.getItem(driverStorageKey(carId));
-    return saved === null ? null : validateDriverTuning(JSON.parse(saved));
-  } catch {
-    return null;
-  }
-}
-
 function SetupSummary({ run, title = `Run ${run}`, setup, car }: { run: "A" | "B"; title?: string; setup: RunSetup; car: CarPreset }) {
   const mass = car.dynamicVehicle.massKg + setup.ballast;
   return (
@@ -160,6 +150,7 @@ function SetupSummary({ run, title = `Run ${run}`, setup, car }: { run: "A" | "B
 
 export function Sandbox() {
   const [fixture, setFixture] = useState<Fixture | null>(null);
+  const [track, setTrack] = useState<SandboxTrack>(SANDBOX_TRACKS[0]);
   const [loadError, setLoadError] = useState("");
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [advanced, setAdvanced] = useState(false);
@@ -170,11 +161,11 @@ export function Sandbox() {
   const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState("");
   const [result, setResult] = useState<SimulationResult | null>(null);
-  const [driverDraft, setDriverDraft] = useState<DriverTuning | null>(() => readDriver(defaultCarId));
+  const [roster, setRoster] = useState(loadDriverRoster);
   const [driverTask, setDriverTask] = useState<"train" | "test" | null>(null);
   const [driverProgress, setDriverProgress] = useState<{ completed: number; total: number } | null>(null);
   const [trials, setTrials] = useState<DriverTrialSummary[]>([]);
-  const [bestDriver, setBestDriver] = useState<DriverTuning | null>(null);
+  const [bestDriver, setBestDriver] = useState<DriverResult | null>(null);
   const sequence = useRef(0);
   const inflight = useRef<Worker | null>(null);
   const car = fixture?.vehiclePresets?.[carId];
@@ -187,7 +178,12 @@ export function Sandbox() {
     brakingPreviewM: car?.speedPlannerLookaheadM ?? 20,
     steeringPreviewS: car?.steeringLookaheadTimeS ?? 1.4,
   };
-  const driverSettings = driverDraft ?? driverDefaults;
+  const driver = roster.profiles.find((profile) => profile.id === roster.selectedId) ?? roster.profiles[0];
+  const driverSettings = driver.tuning ?? driverDefaults;
+  const memoryKey = JSON.stringify([track.id, carId]);
+  const cornerMemory = driver.memories[memoryKey] ?? [];
+
+  useEffect(() => saveDriverRoster(roster), [roster]);
 
   function clearTraining() {
     setDriverProgress(null);
@@ -195,21 +191,57 @@ export function Sandbox() {
     setBestDriver(null);
   }
 
-  function updateDriver(settings: DriverTuning | null) {
-    setDriverDraft(settings);
-    try {
-      if (settings === null) localStorage.removeItem(driverStorageKey(carId));
-      else localStorage.setItem(driverStorageKey(carId), JSON.stringify(settings));
-    } catch {
-      // Browser storage can be unavailable while the lab is still usable.
-    }
+  function editDriver(update: (profile: DriverProfile) => DriverProfile) {
+    setRoster((current) => ({
+      ...current,
+      profiles: current.profiles.map((profile) => profile.id === driver.id ? update(profile) : profile),
+    }));
+  }
+
+  function updateDriver(tuning: DriverTuning | null) {
+    editDriver((profile) => ({ ...profile, tuning }));
+  }
+
+  function useTrial({ settings, cornerMemory: memory }: DriverResult) {
+    editDriver((profile) => ({ ...profile, tuning: settings, memories: { ...profile.memories, [memoryKey]: memory } }));
+  }
+
+  function clearCornerMemory() {
+    editDriver((profile) => {
+      const memories = { ...profile.memories };
+      delete memories[memoryKey];
+      return { ...profile, memories };
+    });
+  }
+
+  function selectDriver(selectedId: string) {
+    setRoster((current) => ({ ...current, selectedId }));
+    clearTraining();
+    setResult(null);
+    setError("");
+  }
+
+  function createDriver(name: string) {
+    const profile = { id: crypto.randomUUID(), name, tuning: null, memories: {} };
+    setRoster((current) => ({ profiles: [...current.profiles, profile], selectedId: profile.id }));
+    clearTraining();
+    setResult(null);
+    setError("");
+  }
+
+  function chooseTrack(next: SandboxTrack) {
+    setTrack(next);
+    setFixture(null);
+    setLoadError("");
+    clearTraining();
+    setResult(null);
+    setError("");
   }
 
   function chooseCar(nextCarId: string) {
     setCarId(nextCarId);
     setDraftA(null);
     setDraftB(null);
-    setDriverDraft(readDriver(nextCarId));
     clearTraining();
     setResult(null);
     setError("");
@@ -238,23 +270,24 @@ export function Sandbox() {
   useEffect(() => endTask, []);
   useEffect(() => {
     const request = new AbortController();
+    const fixtureUrl = `${import.meta.env.BASE_URL}sandbox/${track.file}`;
     fetch(fixtureUrl, { signal: request.signal }).then(async (response) => {
-      if (!response.ok) throw new Error(`Unable to load Silverstone (HTTP ${response.status})`);
+      if (!response.ok) throw new Error(`Unable to load ${track.name} (HTTP ${response.status})`);
       const data = await response.json() as Fixture;
       const length = data.baselinePath?.samples.at(-1)?.s;
       const preset = data.vehiclePresets?.[defaultCarId];
-      if (data.schemaVersion !== 1 || data.trackId !== "silverstone-mapped" ||
+      if (data.schemaVersion !== 1 || data.trackId !== track.id ||
           typeof length !== "number" || !Number.isFinite(length) || length <= 0 ||
           preset?.schemaVersion !== 1 || !Number.isFinite(preset.dynamicVehicle?.massKg) || preset.dynamicVehicle.massKg <= 0 ||
           !Number.isFinite(preset.dynamicVehicle.maxSpeedMps) || preset.dynamicVehicle.maxSpeedMps < 12) {
-        throw new Error("The Silverstone vehicle data is unsupported.");
+        throw new Error(`The ${track.name} sandbox data is unsupported.`);
       }
       if (!request.signal.aborted) setFixture(data);
     }).catch((reason: unknown) => {
       if (!request.signal.aborted) setLoadError(reason instanceof Error ? reason.message : "Unable to load vehicle data.");
     });
     return () => request.abort();
-  }, [loadAttempt]);
+  }, [loadAttempt, track]);
 
   function startRun(training?: DriverSearch) {
     const lengthM = fixture?.baselinePath.samples.at(-1)?.s;
@@ -284,7 +317,7 @@ export function Sandbox() {
         }
         if (data.type === "training-progress") {
           setDriverProgress({ completed: data.completed, total: data.total });
-          setTrials((previous) => [...previous, data.trial]);
+          setTrials((previous) => [...previous.slice(0, data.completed - 1), data.trial]);
           return;
         }
         finishTask();
@@ -295,11 +328,11 @@ export function Sandbox() {
         const isTraining = data.type === "training-result";
         if (isTraining) {
           setTrials(data.trials);
-          setBestDriver(data.settings);
+          setBestDriver({ settings: data.settings, cornerMemory: data.cornerMemory });
         }
         const [first, second] = isTraining ? [data.baseline, data.best] : data.runs;
-        const firstLabel = driverLab ? (isTraining ? "Starting driver" : "Preset driver") : `${runMode === "compare" ? "A · " : ""}${speedLimitLabel(setupA.cap)}`;
-        const secondLabel = driverLab ? (isTraining ? "Best tested driver" : "Your driver") : `B · ${speedLimitLabel(secondSetup.cap)}`;
+        const firstLabel = driverLab ? (isTraining ? `${driver.name} · Start` : "Preset driver") : `${runMode === "compare" ? "A · " : ""}${speedLimitLabel(setupA.cap)}`;
+        const secondLabel = driverLab ? (isTraining ? `${driver.name} · Best` : `B · ${driver.name}`) : `B · ${speedLimitLabel(secondSetup.cap)}`;
         const firstDriver = isTraining ? training?.settings : driverLab ? driverDefaults : undefined;
         const secondDriver = isTraining ? data.settings : driverLab ? driverSettings : undefined;
         const decorate = (run: WorkerRun, setup: RunSetup, label: string, driver?: DriverTuning): SandboxRun => ({
@@ -317,7 +350,7 @@ export function Sandbox() {
           ballastOnly: !driverLab && Boolean(b) && setupA.ballast !== setupB.ballast && setupA.cap === setupB.cap && setupA.drag === setupB.drag &&
             setupA.grip === setupB.grip && setupA.downforce === setupB.downforce && setupA.gearing === setupB.gearing,
           replay: {
-            schemaVersion: 1, name: "Silverstone", trackId: fixture.trackId,
+            schemaVersion: 1, name: track.name, trackId: fixture.trackId,
             seed: fixture.seed, dt: fixture.dtS, lengthM, track: fixture.track,
             runs: b ? { a, b } : { a },
           },
@@ -332,7 +365,8 @@ export function Sandbox() {
         gearSetupIds: [setupA.gearing, secondSetup.gearing],
         carId, ballastKg: [setupA.ballast, secondSetup.ballast], runCount: runMode === "single" ? 1 : 2,
         driverTuning: driverLab ? [driverDefaults, driverSettings] : undefined,
-        training,
+        driverCornerMemory: driverLab ? [undefined, cornerMemory] : undefined,
+        training: training && { ...training, cornerMemory },
       } satisfies SandboxWorkerRequest);
     } catch (reason) {
       finishTask();
@@ -347,19 +381,29 @@ export function Sandbox() {
 
   return (
     <main className="shell">
-      <div className="masthead">
+      <div className="masthead sandbox-masthead">
         <div>
-          <div className="eyebrow"><span className="checker" aria-hidden="true" /> Silverstone test session</div>
+          <div className="eyebrow"><span className="checker" aria-hidden="true" /> {track.name} test session</div>
           <h1>Live <em>Sandbox.</em></h1>
         </div>
-        <div className="session-meta"><span>Model <strong>Four-wheel dynamics</strong></span><span>Controller <strong>Grip-aware centreline</strong></span></div>
+        <div className="sandbox-session">
+          <label className="vehicle-chooser">Track
+            <select value={track.id} onChange={(event) => {
+              const next = SANDBOX_TRACKS.find((item) => item.id === event.target.value);
+              if (next) chooseTrack(next);
+            }} disabled={progress !== null}>
+              {SANDBOX_TRACKS.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+          </label>
+          <div className="session-meta"><span>Model <strong>Four-wheel dynamics</strong></span><span>Controller <strong>Grip-aware centreline</strong></span></div>
+        </div>
       </div>
       {car ? <VehicleProfile car={car} selection={<label className="vehicle-chooser">Car
         <select value={carId} onChange={(event) => chooseCar(event.target.value)} disabled={progress !== null}>
           {Object.entries(fixture?.vehiclePresets ?? {}).map(([id, preset]) => <option value={id} key={id}>{preset.name}</option>)}
         </select>
       </label>} /> : <div className="load-state vehicle-loading" role={loadError ? "alert" : "status"}>
-        <p>{loadError || "Loading the Silverstone car…"}</p>
+        <p>{loadError || `Loading ${track.name}…`}</p>
         {loadError && <button type="button" onClick={() => { setLoadError(""); setLoadAttempt(loadAttempt + 1); }}>Try again</button>}
       </div>}
       {car && <form className={`sandbox-controls${runMode !== "compare" ? " single" : ""}`} onSubmit={simulate}>
@@ -392,7 +436,15 @@ export function Sandbox() {
           {progress !== null && <button type="button" className="cancel-run" onClick={finishTask}>Cancel</button>}
         </div>}
       </form>}
-      {car && runMode === "driver" && <DriverLab key={carId}
+      {car && runMode === "driver" && <DriverLab key={driver.id}
+        driver={driver}
+        roster={roster.profiles}
+        cornerMemory={cornerMemory}
+        onSelectDriver={selectDriver}
+        onCreateDriver={createDriver}
+        onRenameDriver={(name) => editDriver((profile) => ({ ...profile, name }))}
+        onClearMemory={clearCornerMemory}
+        onUseTrial={useTrial}
         settings={driverSettings}
         defaults={driverDefaults}
         onChange={updateDriver}
@@ -449,7 +501,7 @@ export function Sandbox() {
         </div>
         <ReplayPlayer key={result.id} replay={result.replay} run={result.runs[0]} comparison={result.runs[1]} compact={!advanced} />
       </> : null}
-      <footer className="page-footer">OptiLine simulation <span>Seed 230000 · 0.1 s timestep</span></footer>
+      <footer className="page-footer">OptiLine simulation{fixture && <span>Seed {fixture.seed} · {fixture.dtS} s timestep</span>}</footer>
     </main>
   );
 }

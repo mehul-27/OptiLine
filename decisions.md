@@ -204,3 +204,13 @@ The named-circuit benchmark decisions below describe the original hand-drawn fix
 - **Train with a bounded local search in a browser worker.** Users choose which settings can change and how many attempts to run. The search uses simulated laps, prioritizes completions, and ranks complete laps by time.
 - **Show every trial and replay the starting and best drivers.** Users can reload any attempt, inspect where it went off track, or compare the line and telemetry of the two replays. Driver settings are stored locally per car.
 - **Check the training loop on the RB19 at Silverstone.** An eight-attempt search with steering preview locked completed six laps and improved the default run from 2:16.683 to 2:08.301. The saved settings reproduced that lap in a separate browser test.
+
+## Corner learning and named drivers
+
+- **Separate driver names from setup details in the replay.** The telemetry selector stays readable and the setup remains accessible. The track-exit view shows recorded speed, planned speed, braking, steering, and grip so a failed run is easier to investigate.
+- **Learn speed targets locally.** After a departure, lower the target around that turn and let the speed planner start braking on the approach. Clean runs probe faster targets in other corners and keep the fastest completed replay. Applying the winner uses exactly the settings tested on that lap.
+- **Save profiles in the browser and scope corner memory by car and track.** The same named driver can take its grip and preview preferences to another car or circuit. A learned speed change belongs to the pairing that produced it. Earlier per-car settings are imported as named drivers.
+- **Enable Circle R50, Oval 100×60, and Monaco using validated track fixtures.** Both cars completed a test lap on each. Monaco uses track-specific driver presets, and the tight analytic circuits use a slower RB19 starting speed. Spa needs more controller work before it joins the sandbox.
+- **Verify corner recovery with the RB19 at Monaco.** The driver left the track at 2.09 km. It adjusted two corners over eight attempts and finished in 1:57.407. A browser reload and retest with the saved driver reproduced the lap.
+- **Reproduce the aggressive Silverstone Miata setup.** At 60% grip target, 100 m brake preview, and 1.60 s steering preview, the first departure was at 0.819 km with peak tyre use at 100%. The 24-attempt corner search produced seven completions and a best lap of 3:48.016.
+- **Plan a shared leaderboard around reproducible laps.** Rank submitted drivers by track, car, setup rules, and simulator version, with verified laps and replay access. See [M8 in the project blueprint](PROJECT_BLUEPRINT.md#m8--shared-driver-leaderboard-planned).

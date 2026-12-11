@@ -3,7 +3,10 @@ import type { GearSetupId } from "./sandboxPowertrain";
 import {
   trainDriver,
   validateDriverTuning,
+  validateCornerMemory,
   type DriverTrainingSetup,
+  type DriverTrainingMode,
+  type CornerMemory,
   type DriverTuning,
   type DriverTuningKey,
   type DriverTrialSummary,
@@ -22,8 +25,11 @@ export interface SandboxWorkerRequest {
   ballastKg?: [number, number];
   runCount?: 1 | 2;
   driverTuning?: [DriverTuning?, DriverTuning?];
+  driverCornerMemory?: [CornerMemory?, CornerMemory?];
   training?: {
+    mode: DriverTrainingMode;
     settings: DriverTuning;
+    cornerMemory: CornerMemory;
     adjustable: DriverTuningKey[];
     budget: number;
   };
@@ -33,7 +39,7 @@ export type SandboxWorkerResponse =
   | { type: "progress"; index: 0 | 1; fraction: number }
   | { type: "result"; runs: [SandboxRun, SandboxRun?] }
   | { type: "training-progress"; completed: number; total: number; trial: DriverTrialSummary }
-  | { type: "training-result"; baseline: SandboxRun; best: SandboxRun; settings: DriverTuning; trials: DriverTrialSummary[] }
+  | { type: "training-result"; baseline: SandboxRun; best: SandboxRun; settings: DriverTuning; cornerMemory: CornerMemory; trials: DriverTrialSummary[] }
   | { type: "error"; message: string };
 
 function trainingSetup(request: SandboxWorkerRequest, carId: string): DriverTrainingSetup {
@@ -68,21 +74,26 @@ self.onmessage = async (event: MessageEvent<SandboxWorkerRequest>) => {
             ...progress,
           } satisfies SandboxWorkerResponse);
         },
+        request.training.mode,
+        request.training.cornerMemory,
       );
       self.postMessage({
         type: "training-result",
         baseline: result.baseline.run,
         best: result.best.run,
         settings: result.best.settings,
+        cornerMemory: result.cornerMemory,
         trials: result.trials,
       } satisfies SandboxWorkerResponse);
       return;
     }
     const [first, second] = request.driverTuning ?? [];
+    const [firstMemory, secondMemory] = request.driverCornerMemory ?? [];
     const runs = await simulateBaselineCaps(request.fixture, request.caps, (progress) => {
       self.postMessage({ type: "progress", ...progress } satisfies SandboxWorkerResponse);
     }, request.setupIds, request.grips, request.downforceAreas, request.fourWheel, request.gearSetupIds, request.carId, request.ballastKg, request.runCount ?? 2,
-    [first && validateDriverTuning(first), second && validateDriverTuning(second)]);
+    [first && validateDriverTuning(first), second && validateDriverTuning(second)],
+    [firstMemory && validateCornerMemory(firstMemory), secondMemory && validateCornerMemory(secondMemory)]);
     self.postMessage({ type: "result", runs } satisfies SandboxWorkerResponse);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Simulation failed";

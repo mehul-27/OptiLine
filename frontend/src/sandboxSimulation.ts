@@ -10,7 +10,7 @@ export type ReplayFrame = [
 
 import { axleNormalLoads, axleUtilization, blendState, dynamicGripStep, lowSpeedBlend, staticGripLateralAccel, wheelGripCapacityN, wheelNormalLoads, wheelUtilization, wheelbaseM, type DownforceConfig, type DoubleTrackConfig, type DynamicState, type GripConfig, type WheelValues } from "./sandboxDynamics.ts";
 import { advancePowertrain, validatePowertrainConfig, type GearSetupId, type PowertrainConfig, type PowertrainState } from "./sandboxPowertrain.ts";
-import type { DriverTuning } from "./driverTraining.ts";
+import type { CornerMemory, DriverTuning } from "./driverTraining.ts";
 
 export interface SandboxFixture {
   schemaVersion: 1;
@@ -97,6 +97,17 @@ export interface SandboxRun {
   carName?: string;
   ballastKg?: number;
   massKg?: number;
+  incident?: {
+    distanceM: number;
+    cornerId: string;
+    cornerName: string;
+    speedKmh: number;
+    targetSpeedKmh: number;
+    brakePct: number;
+    steeringPct: number;
+    tyreUsePct: number;
+    edgeM: number;
+  };
   frames: ReplayFrame[];
 }
 
@@ -171,18 +182,32 @@ function round(value: number, digits: number): number {
   return Math.round(value * factor) / factor;
 }
 
-function buildSpeedProfile(fixture: SandboxFixture, speedCap: number, gripMu?: number, roadLoad?: RoadLoadConfig, downforce?: DownforceConfig, dynamicVehicle = fixture.dynamicVehicle, gripConfig = fixture.gripConfig, plannerReserveFraction = fixture.gripPlannerReserveFraction): number[] {
+function buildSpeedProfile(fixture: SandboxFixture, speedCap: number, gripMu?: number, roadLoad?: RoadLoadConfig, downforce?: DownforceConfig, dynamicVehicle = fixture.dynamicVehicle, gripConfig = fixture.gripConfig, plannerReserveFraction = fixture.gripPlannerReserveFraction, cornerMemory: CornerMemory = []): number[] {
   const samples = fixture.baselinePath.samples;
   const count = samples.length - 1;
+  const length = samples[count].s;
   const distances = samples.slice(0, count).map((sample, index) => samples[index + 1].s - sample.s);
   const reserve = gripMu === undefined ? 1 : plannerReserveFraction ?? 0.4;
-  const gripLimitAtSpeed = (speed: number) => {
+  function localGripScale(distanceM: number): number {
+    return cornerMemory.reduce((scale, margin) => {
+      const difference = Math.abs(distanceM - margin.centerM) % length;
+      const distance = Math.min(difference, length - difference);
+      if (distance >= margin.halfWidthM) return scale;
+      const edgeFraction = Math.max(0, 1 - distance / margin.halfWidthM);
+      const taper = edgeFraction * edgeFraction * (3 - 2 * edgeFraction);
+      const candidate = 1 + (margin.speedScale - 1) * taper;
+      if (candidate < 1) return Math.min(scale, candidate);
+      return scale < 1 ? scale : Math.max(scale, candidate);
+    }, 1);
+  }
+  const gripLimitAtSpeed = (speed: number, distanceM: number) => {
+    const localReserve = reserve * localGripScale(distanceM);
     if (gripMu === undefined || !gripConfig) return LATERAL_ACCELERATION_MPS2;
     if ((gripConfig.loadSensitivityExponent ?? 0) === 0) {
       const downforceAccel = downforce && dynamicVehicle
         ? 0.5 * downforce.airDensityKgM3 * downforce.coefficientAreaM2 * speed ** 2 / dynamicVehicle.massKg
         : 0;
-      return reserve * gripMu * (gripConfig.gravityMps2 + downforceAccel);
+      return localReserve * gripMu * (gripConfig.gravityMps2 + downforceAccel);
     }
     const totalDownforceN = downforce
       ? 0.5 * downforce.airDensityKgM3 * downforce.coefficientAreaM2 * speed ** 2
@@ -197,18 +222,19 @@ function buildSpeedProfile(fixture: SandboxFixture, speedCap: number, gripMu?: n
       : 0;
     const totalCapacityN = 2 * wheelGripCapacityN(frontLoadPerWheel, gripConfig, gripMu)
       + 2 * wheelGripCapacityN(rearLoadPerWheel, gripConfig, gripMu);
-    return reserve * totalCapacityN / (dynamicVehicle?.massKg ?? gripConfig.referenceMassKg ?? 1);
+    return localReserve * totalCapacityN / (dynamicVehicle?.massKg ?? gripConfig.referenceMassKg ?? 1);
   };
   const speeds = samples.slice(0, count).map((sample) => {
     let curveLimit = speedCap;
     const curve = Math.abs(sample.curvature);
+    const localReserve = reserve * localGripScale(sample.s);
     if (curve > 0 && gripMu !== undefined && gripConfig) {
       if ((gripConfig.loadSensitivityExponent ?? 0) > 0) {
         let low = 0;
         let high = speedCap;
         for (let iteration = 0; iteration < 48; iteration += 1) {
           const mid = (low + high) / 2;
-          if (mid * mid * curve <= gripLimitAtSpeed(mid)) low = mid;
+          if (mid * mid * curve <= gripLimitAtSpeed(mid, sample.s)) low = mid;
           else high = mid;
         }
         curveLimit = low;
@@ -216,8 +242,8 @@ function buildSpeedProfile(fixture: SandboxFixture, speedCap: number, gripMu?: n
         const downforceGain = downforce && dynamicVehicle
           ? 0.5 * downforce.airDensityKgM3 * downforce.coefficientAreaM2 / dynamicVehicle.massKg
           : 0;
-        const denominator = curve - reserve * gripMu * downforceGain;
-        if (denominator > 0) curveLimit = Math.sqrt(reserve * gripMu * gripConfig.gravityMps2 / denominator);
+        const denominator = curve - localReserve * gripMu * downforceGain;
+        if (denominator > 0) curveLimit = Math.sqrt(localReserve * gripMu * gripConfig.gravityMps2 / denominator);
       }
     } else if (curve > 0) {
       curveLimit = Math.sqrt(LATERAL_ACCELERATION_MPS2 / curve);
@@ -232,7 +258,7 @@ function buildSpeedProfile(fixture: SandboxFixture, speedCap: number, gripMu?: n
       const lateralDemand = speeds[index] ** 2 * Math.abs(samples[index].curvature);
       const circleLongitudinal = gripMu === undefined || !gripConfig
         ? fixture.vehicle.maxAccelerationMps2
-        : Math.sqrt(Math.max(0, gripLimitAtSpeed(speeds[index]) ** 2 - lateralDemand ** 2));
+        : Math.sqrt(Math.max(0, gripLimitAtSpeed(speeds[index], samples[index].s) ** 2 - lateralDemand ** 2));
       let accelLimit = Math.min(dynamicVehicle?.maxAccelerationMps2 ?? fixture.vehicle.maxAccelerationMps2, circleLongitudinal);
       if (gripMu !== undefined && gripConfig) {
         accelLimit = Math.max(0, accelLimit - roadLoadAcceleration(speeds[index], roadLoad, dynamicVehicle?.massKg));
@@ -248,7 +274,7 @@ function buildSpeedProfile(fixture: SandboxFixture, speedCap: number, gripMu?: n
       const lateralDemand = speeds[next] ** 2 * Math.abs(samples[next].curvature);
       const circleLongitudinal = gripMu === undefined || !gripConfig
         ? (dynamicVehicle?.maxBrakingMps2 ?? fixture.vehicle.maxBrakingMps2)
-        : Math.sqrt(Math.max(0, gripLimitAtSpeed(speeds[next]) ** 2 - lateralDemand ** 2));
+        : Math.sqrt(Math.max(0, gripLimitAtSpeed(speeds[next], samples[next].s) ** 2 - lateralDemand ** 2));
       let brakeLimit = Math.min(dynamicVehicle?.maxBrakingMps2 ?? fixture.vehicle.maxBrakingMps2, circleLongitudinal);
       if (gripMu !== undefined && gripConfig) {
         brakeLimit += roadLoadAcceleration(speeds[next], roadLoad, dynamicVehicle?.massKg);
@@ -327,6 +353,101 @@ function inCorridor(point: Point, outer: Point[], inner: Point[]): boolean {
   return (outside.inside || outside.edge) && (!hole.inside || hole.edge);
 }
 
+export type CornerWindow = { cornerId: string; cornerName: string; centerM: number; halfWidthM: number; peakCurvature: number };
+
+function nearestBoundaryDistance(point: Point, ring: Point[]): number {
+  let minimumSquared = Infinity;
+  for (let index = 0; index < ring.length; index += 1) {
+    const [ax, ay] = ring[index];
+    const [bx, by] = ring[(index + 1) % ring.length];
+    const dx = bx - ax;
+    const dy = by - ay;
+    const denominator = dx * dx + dy * dy;
+    const fraction = denominator > 0
+      ? Math.max(0, Math.min(1, ((point[0] - ax) * dx + (point[1] - ay) * dy) / denominator))
+      : 0;
+    const x = ax + fraction * dx - point[0];
+    const y = ay + fraction * dy - point[1];
+    minimumSquared = Math.min(minimumSquared, x * x + y * y);
+  }
+  return Math.sqrt(minimumSquared);
+}
+
+export function deriveCornerWindows(samples: SandboxFixture["baselinePath"]["samples"], trackLength: number): CornerWindow[] {
+  const peaks: { index: number; curvature: number }[] = [];
+  for (let index = 0; index < samples.length; index += 1) {
+    const previous = samples[(index - 1 + samples.length) % samples.length];
+    const current = samples[index];
+    const next = samples[(index + 1) % samples.length];
+    const curvature = Math.abs(current.curvature);
+    if (curvature < 0.0015 || curvature < Math.abs(previous.curvature) || curvature < Math.abs(next.curvature)) continue;
+    peaks.push({ index, curvature });
+  }
+  const selected: typeof peaks = [];
+  for (const peak of peaks.sort((a, b) => b.curvature - a.curvature)) {
+    if (selected.some((existing) => {
+      const distance = Math.abs(samples[existing.index].s - samples[peak.index].s);
+      return Math.min(distance, trackLength - distance) < 55;
+    })) continue;
+    selected.push(peak);
+  }
+  return selected.map(({ index, curvature }) => {
+    const centerM = samples[index].s;
+    return {
+      cornerId: `turn-${Math.round(centerM / 10) * 10}`,
+      cornerName: `Turn at ${(centerM / 1000).toFixed(2)} km`,
+      centerM,
+      halfWidthM: 45,
+      peakCurvature: curvature,
+    };
+  }).sort((a, b) => a.centerM - b.centerM);
+}
+
+function nearestCorner(
+  sample: SandboxFixture["baselinePath"]["samples"][number],
+  windows: CornerWindow[],
+  trackLength: number,
+): CornerWindow {
+  const distance = ({ centerM }: CornerWindow) => {
+    const difference = Math.abs(centerM - sample.s);
+    return Math.min(difference, trackLength - difference);
+  };
+  const nearest = windows.reduce<CornerWindow | undefined>((best, candidate) =>
+    !best || distance(candidate) < distance(best) ? candidate : best, undefined);
+  if (nearest && distance(nearest) <= nearest.halfWidthM * 2) return nearest;
+  const centerM = Math.round(sample.s / 10) * 10;
+  return { cornerId: `section-${centerM}`, cornerName: `Section at ${(centerM / 1000).toFixed(2)} km`, centerM, halfWidthM: 45, peakCurvature: Math.abs(sample.curvature) };
+}
+
+function offTrackIncident(
+  fixture: SandboxFixture,
+  frame: ReplayFrame,
+  samples: SandboxFixture["baselinePath"]["samples"],
+  trackLength: number,
+  targetSpeedMps: number,
+  steeringPct: number,
+): SandboxRun["incident"] {
+  const sample = samples.reduce((best, candidate) => (
+    Math.abs(candidate.s - frame[7]) < Math.abs(best.s - frame[7]) ? candidate : best
+  ));
+  const corner = nearestCorner(sample, deriveCornerWindows(samples, trackLength), trackLength);
+  const edgeM = Math.min(
+    nearestBoundaryDistance([frame[1], frame[2]], fixture.track.outer),
+    nearestBoundaryDistance([frame[1], frame[2]], fixture.track.inner),
+  );
+  return {
+    distanceM: round(frame[7], 1),
+    cornerId: corner.cornerId,
+    cornerName: corner.cornerName,
+    speedKmh: round(frame[4] * 3.6, 1),
+    targetSpeedKmh: round(targetSpeedMps * 3.6, 1),
+    brakePct: round(frame[6] * 100, 1),
+    steeringPct: round(steeringPct, 1),
+    tyreUsePct: round((frame[8] ?? 0) * 100, 1),
+    edgeM: round(edgeM, 1),
+  };
+}
+
 function segmentRingParameters(start: Point, end: Point, ring: Point[], parameters: number[]): void {
   const rx = end[0] - start[0];
   const ry = end[1] - start[1];
@@ -398,6 +519,7 @@ async function simulateRun(
   index: 0 | 1,
   onProgress: (progress: SimulationProgress) => void,
   driverTuning?: DriverTuning,
+  cornerMemory: CornerMemory = [],
 ): Promise<SandboxRun> {
   const carPreset = carId === undefined ? undefined : fixture.vehiclePresets?.[carId];
   const maximumSpeedCap = carPreset?.dynamicVehicle.maxSpeedMps ?? 32;
@@ -444,7 +566,7 @@ async function simulateRun(
   const doubleTrack = fourWheel && baseDoubleTrack
     ? { ...baseDoubleTrack, driveForceRearFraction: powertrain?.driveForceRearFraction ?? carPreset?.driveForceRearFraction ?? baseDoubleTrack.driveForceRearFraction }
     : undefined;
-  const pathSpeed = buildSpeedProfile(fixture, speedCap, gripMu, roadLoad, downforce, dynamicVehicle ?? selectedDynamicVehicle, gripConfig ?? selectedGripConfig, driverTuning?.gripUse ?? carPreset?.gripPlannerReserveFraction);
+  const pathSpeed = buildSpeedProfile(fixture, speedCap, gripMu, roadLoad, downforce, dynamicVehicle ?? selectedDynamicVehicle, gripConfig ?? selectedGripConfig, driverTuning?.gripUse ?? carPreset?.gripPlannerReserveFraction, cornerMemory);
   const vehicle = fixture.vehicle;
   if (gripMu !== undefined && (!dynamicVehicle || !gripConfig || !(gripMu > 0))) {
     throw new Error("Grip simulation requires dynamicVehicle and gripConfig fixture data, plus a positive μ");
@@ -472,6 +594,8 @@ async function simulateRun(
   let winding = 0;
   let progress = 0;
   let steps = 0;
+  let lastTargetSpeedMps = startSpeed;
+  let lastSteeringPct = 0;
   let outcome: SandboxRun["outcome"] = "time_limit";
   let lapTime: number | null = null;
   let powertrainState: PowertrainState = { gear: 1 };
@@ -562,6 +686,8 @@ async function simulateRun(
       steering = steeringAction * vehicle.maxSteeringAngleRad;
       commandedAcceleration = longitudinalAction * accelLimit;
     }
+    lastTargetSpeedMps = targetSpeed;
+    lastSteeringPct = Math.abs(steeringAction) * 100;
     let powertrainSample: ReturnType<typeof advancePowertrain>["sample"] | undefined;
     if (powertrain && gearSetupId && dynamicVehicle && dynamicState) {
       const advanced = advancePowertrain(powertrainState, dynamicState.vx, commandedAcceleration, dynamicVehicle, powertrain, gearSetupId);
@@ -655,6 +781,9 @@ async function simulateRun(
     }
   }
   onProgress({ index, fraction: 1 });
+  const incident = outcome === "off_track"
+    ? offTrackIncident(fixture, frames.at(-1)!, pathSamples, trackLength, lastTargetSpeedMps, lastSteeringPct)
+    : undefined;
   return {
     label: `Centreline baseline · ${speedCap} m/s · ${setupId}`,
     outcome,
@@ -671,6 +800,7 @@ async function simulateRun(
       ballastKg: effectiveBallastKg,
       massKg: selectedDynamicVehicle?.massKg,
     } : {}),
+    ...(incident ? { incident } : {}),
     frames,
   };
 }
@@ -779,6 +909,7 @@ export async function simulateBaselineCaps(
   ballastKg?: [number, number],
   runCount: 1 | 2 = 2,
   driverTuning?: [DriverTuning?, DriverTuning?],
+  driverCornerMemory?: [CornerMemory?, CornerMemory?],
 ): Promise<[SandboxRun, SandboxRun?]> {
   if (fixture.schemaVersion !== 1) throw new Error("Unsupported sandbox fixture schema");
   if (fixture.centerline.points.length !== fixture.centerline.curvature.length) throw new Error("Centerline curvature length mismatch");
@@ -909,8 +1040,8 @@ export async function simulateBaselineCaps(
       throw new Error("Four-wheel runs require valid doubleTrackConfig schemaVersion 1");
     }
   }
-  const first = await simulateRun(fixture, caps[0], setupIds[0], effectiveGrips?.[0], effectiveDownforceAreas?.[0], fourWheel, selectedGearSetupIds?.[0], carId, ballastKg?.[0], 0, onProgress, driverTuning?.[0]);
+  const first = await simulateRun(fixture, caps[0], setupIds[0], effectiveGrips?.[0], effectiveDownforceAreas?.[0], fourWheel, selectedGearSetupIds?.[0], carId, ballastKg?.[0], 0, onProgress, driverTuning?.[0], driverCornerMemory?.[0]);
   if (runCount === 1) return [first];
-  const second = await simulateRun(fixture, caps[1], setupIds[1], effectiveGrips?.[1], effectiveDownforceAreas?.[1], fourWheel, selectedGearSetupIds?.[1], carId, ballastKg?.[1], 1, onProgress, driverTuning?.[1]);
+  const second = await simulateRun(fixture, caps[1], setupIds[1], effectiveGrips?.[1], effectiveDownforceAreas?.[1], fourWheel, selectedGearSetupIds?.[1], carId, ballastKg?.[1], 1, onProgress, driverTuning?.[1], driverCornerMemory?.[1]);
   return [first, second];
 }

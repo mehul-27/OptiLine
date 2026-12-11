@@ -4,7 +4,7 @@ import { RacingLineMap } from "./RacingLineMap";
 import { formatSpeed } from "./speed";
 import { deltaAtSharedDistance, firstPassages, passageTime } from "./lapDelta";
 import { wheelGripCapacityN, type GripConfig } from "./sandboxDynamics";
-import type { ReplayFrame } from "./sandboxSimulation";
+import type { ReplayFrame, SandboxRun } from "./sandboxSimulation";
 
 type Point = [number, number];
 export type Frame = ReplayFrame;
@@ -13,6 +13,7 @@ export type Run = {
   outcome: string;
   lapTime: number | null;
   speedCapMps: number;
+  incident?: SandboxRun["incident"];
   manualSpeedLimit?: boolean;
   tyreModel?: { config: GripConfig; referenceGrip: number };
   setupLabel?: string;
@@ -174,7 +175,7 @@ export function ReplayPlayer({ replay, run, comparison, compact = false }: {
   replay: Replay; run: Run; comparison?: Run; compact?: boolean;
 }) {
   const [rate, setRate] = useState(10);
-  const [focus, setFocus] = useState<"a" | "b">("a");
+  const [focus, setFocus] = useState<"a" | "b">(comparison?.outcome === "off_track" ? "b" : "a");
   const [matchDistance, setMatchDistance] = useState(false);
   const primaryDuration = run.frames.at(-1)![0];
   const replayDuration = Math.max(primaryDuration, comparison?.frames.at(-1)?.[0] ?? 0);
@@ -223,11 +224,15 @@ export function ReplayPlayer({ replay, run, comparison, compact = false }: {
               <label className="telemetry-run">
                 Show telemetry for
                 <select value={focus} onChange={(event) => setFocus(event.target.value === "b" ? "b" : "a")}>
-                  <option value="a">{run.label}{run.setupLabel && ` · ${run.setupLabel}`}</option>
-                  <option value="b">{comparison.label}{comparison.setupLabel && ` · ${comparison.setupLabel}`}</option>
+                  <option value="a">{run.label}</option>
+                  <option value="b">{comparison.label}</option>
                 </select>
               </label>
             )}
+            {activeRun.setupLabel && <details className="telemetry-setup">
+              <summary>Selected setup details</summary>
+              <p>{activeRun.setupLabel}</p>
+            </details>}
             <div className="stats">
               <div><span>Speed</span><strong>{Math.round(frame[4] * 3.6)} <small>km/h</small></strong></div>
               <div><span>Distance</span><strong>{distance.toFixed(2)} <small>km</small></strong></div>
