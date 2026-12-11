@@ -11,17 +11,32 @@ from typing import Any
 import numpy as np
 
 from optiline.core.planning.path import build_baseline_path
+from optiline.core.simulation.dynamic import step_dynamic_bicycle, tyre_utilization
 from optiline.core.track.io import load_track
 from optiline.core.track.validation import validate_track
 from optiline.core.vehicle.config import VehicleConfig
+from optiline.core.vehicle.dynamic_config import (
+    DYNAMIC_VEHICLE_SCHEMA_VERSION,
+    DynamicSimulationConfig,
+    DynamicVehicleConfig,
+)
+from optiline.core.vehicle.dynamic_state import DynamicVehicleState
 from optiline.core.vehicle.road_load import (
     ROAD_LOAD_PRESET_SCHEMA_VERSION,
     ROAD_LOAD_PRESETS,
     ROAD_LOAD_PROVENANCE,
     RoadLoadConfig,
 )
-from optiline.rl.benchmark import CentrelineController, benchmark_start, benchmark_vehicle
+from optiline.core.vehicle.state import VehicleControl, VehicleState
+from optiline.core.vehicle.tyre_grip import TyreGripConfig
+from optiline.rl.benchmark import (
+    CentrelineController,
+    DynamicCentrelineController,
+    benchmark_start,
+    benchmark_vehicle,
+)
 from optiline.rl.env import DrivingEnv
+from optiline.rl.episode import DrivingEpisode
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 TRACK_PATH = PROJECT_ROOT / "backend" / "tests" / "fixtures" / "track" / "silverstone_mapped.json"
@@ -30,6 +45,25 @@ MAX_STEPS = 9_000
 SEED = 230_000
 SPEED_CAPS_MPS = (12.0, 20.0, 32.0)
 SNAPSHOT_STEPS = (0, 1, 100, 1_000)
+GRIP_MU_VALUES = (0.55, 1.0)
+GRIP_PLANNER_RESERVE = 0.40
+_DYNAMIC_CAR_VALUES: dict[str, Any] = {
+    "schema_version": DYNAMIC_VEHICLE_SCHEMA_VERSION,
+    "name": "Illustrative combined-grip benchmark vehicle",
+    "model_type": "dynamic_single_track",
+    "mass_kg": 800.0,
+    "yaw_inertia_kg_m2": 900.0,
+    "front_axle_distance_m": 1.1,
+    "rear_axle_distance_m": 1.4,
+    "front_cornering_stiffness_n_per_rad": 60_000.0,
+    "rear_cornering_stiffness_n_per_rad": 60_000.0,
+    "max_steering_angle_rad": 0.55,
+    "max_acceleration_mps2": 3.0,
+    "max_braking_mps2": 6.0,
+    "max_speed_mps": 32.0,
+    "low_speed_transition_start_mps": 2.0,
+    "low_speed_transition_end_mps": 4.0,
+}
 
 
 def _sha256(path: Path) -> str:
@@ -52,6 +86,38 @@ def _state_dict(state: Any) -> dict[str, float]:
         "y": float(state.y_m),
         "heading": float(state.heading_rad),
         "speed": float(state.speed_mps),
+    }
+
+
+def _dynamic_state_dict(state: DynamicVehicleState) -> dict[str, float]:
+    return {
+        "x": float(state.x_m),
+        "y": float(state.y_m),
+        "heading": float(state.heading_rad),
+        "speed": float(np.hypot(state.v_x_mps, state.v_y_mps)),
+        "vX": float(state.v_x_mps),
+        "vY": float(state.v_y_mps),
+        "yawRate": float(state.yaw_rate_radps),
+    }
+
+
+def _dynamic_vehicle_json(vehicle: DynamicVehicleConfig) -> dict[str, Any]:
+    return {
+        "schemaVersion": vehicle.schema_version,
+        "name": vehicle.name,
+        "modelType": vehicle.model_type,
+        "massKg": vehicle.mass_kg,
+        "yawInertiaKgM2": vehicle.yaw_inertia_kg_m2,
+        "frontAxleDistanceM": vehicle.front_axle_distance_m,
+        "rearAxleDistanceM": vehicle.rear_axle_distance_m,
+        "frontCorneringStiffnessNPerRad": vehicle.front_cornering_stiffness_n_per_rad,
+        "rearCorneringStiffnessNPerRad": vehicle.rear_cornering_stiffness_n_per_rad,
+        "maxSteeringAngleRad": vehicle.max_steering_angle_rad,
+        "maxAccelerationMps2": vehicle.max_acceleration_mps2,
+        "maxBrakingMps2": vehicle.max_braking_mps2,
+        "maxSpeedMps": vehicle.max_speed_mps,
+        "lowSpeedTransitionStartMps": vehicle.low_speed_transition_start_mps,
+        "lowSpeedTransitionEndMps": vehicle.low_speed_transition_end_mps,
     }
 
 
@@ -198,6 +264,142 @@ def _reference_lap_time(cap_mps: float, track_hash: str) -> float | None:
     return None
 
 
+def _dynamic_grip_rollout(
+    track: Any,
+    vehicle: DynamicVehicleConfig,
+    tyre_grip: TyreGripConfig,
+    road_load: RoadLoadConfig,
+) -> dict[str, Any]:
+    sim = DynamicSimulationConfig(dt_s=DT_S, integration_method="rk4")
+    kinematic_vehicle = VehicleConfig(
+        schema_version=1,
+        name=vehicle.name,
+        model_type="kinematic_bicycle",
+        wheelbase_m=vehicle.wheelbase_m,
+        max_steering_angle_rad=vehicle.max_steering_angle_rad,
+        max_acceleration_mps2=vehicle.max_acceleration_mps2,
+        max_braking_mps2=vehicle.max_braking_mps2,
+        max_speed_mps=vehicle.max_speed_mps,
+    )
+    geometry_episode = DrivingEpisode(
+        track,
+        kinematic_vehicle,
+        dt_s=DT_S,
+        max_steps=MAX_STEPS,
+        road_load=road_load,
+    )
+    start = benchmark_start(track, SEED)
+    geometry_step = geometry_episode.reset(start)
+    state = DynamicVehicleState(
+        x_m=start.x_m,
+        y_m=start.y_m,
+        heading_rad=start.heading_rad,
+        v_x_mps=start.speed_mps,
+        v_y_mps=0.0,
+        yaw_rate_radps=0.0,
+    )
+    controller = DynamicCentrelineController(
+        track,
+        vehicle,
+        tyre_grip,
+        road_load=road_load,
+        reserve_fraction=GRIP_PLANNER_RESERVE,
+    )
+    snapshots: list[dict[str, Any]] = []
+    requested = set(SNAPSHOT_STEPS)
+    snapshots.append(
+        {
+            "step": 0,
+            "elapsedS": 0.0,
+            "state": _dynamic_state_dict(state),
+            "progressM": 0.0,
+            "crossing": None,
+            "termination": None,
+            "action": [0.0, 0.0],
+            "normalizedAction": [0.0, 0.0],
+            "tyreUtilization": 0.0,
+        },
+    )
+    peak_utilization = 0.0
+    first_braking_limit_step: int | None = None
+    action = VehicleControl(0.0, 0.0)
+    terminated = False
+    steps = 0
+    while not terminated and steps < MAX_STEPS:
+        lookahead = max(6.0, 1.4 * state.v_x_mps)
+        target_point = geometry_episode.centerline_point_ahead(lookahead)
+        action = controller(state, geometry_episode.projected_arc_m, target_point)
+        front_util, rear_util = tyre_utilization(state, action, vehicle, tyre_grip)
+        interval_utilization = max(front_util, rear_util)
+        peak_utilization = max(peak_utilization, interval_utilization)
+        state = step_dynamic_bicycle(
+            state,
+            action,
+            vehicle,
+            sim,
+            tyre_grip=tyre_grip,
+            road_load=road_load,
+        )
+        geometry_step = geometry_episode.advance_state(
+            VehicleState(
+                x_m=state.x_m,
+                y_m=state.y_m,
+                heading_rad=state.heading_rad,
+                speed_mps=state.v_x_mps,
+            ),
+        )
+        steps += 1
+        normalized_longitudinal = (
+            action.longitudinal_acceleration_mps2 / vehicle.max_acceleration_mps2
+            if action.longitudinal_acceleration_mps2 >= 0.0
+            else action.longitudinal_acceleration_mps2 / vehicle.max_braking_mps2
+        )
+        braking_at_limit = (
+            first_braking_limit_step is None
+            and action.longitudinal_acceleration_mps2 <= -0.3
+            and interval_utilization >= 0.95
+        )
+        if steps in requested or braking_at_limit or geometry_step.termination is not None:
+            snapshots.append(
+                {
+                    "step": steps,
+                    "elapsedS": float(geometry_step.elapsed_s),
+                    "state": _dynamic_state_dict(state),
+                    "progressM": float(geometry_step.progress_m),
+                    "crossing": geometry_step.crossing,
+                    "termination": geometry_step.termination,
+                    "action": [
+                        float(action.steering_angle_rad),
+                        float(action.longitudinal_acceleration_mps2),
+                    ],
+                    "normalizedAction": [
+                        float(action.steering_angle_rad / vehicle.max_steering_angle_rad),
+                        float(normalized_longitudinal),
+                    ],
+                    "tyreUtilization": float(interval_utilization),
+                },
+            )
+        if braking_at_limit:
+            first_braking_limit_step = steps
+        terminated = geometry_step.termination is not None
+
+    return {
+        "setupId": "standard",
+        "mu": tyre_grip.mu,
+        "termination": geometry_step.termination or "time_limit",
+        "lapTimeS": (
+            float(geometry_step.lap_time_s) if geometry_step.lap_time_s is not None else None
+        ),
+        "progressM": float(geometry_step.progress_m),
+        "steps": steps,
+        "peakTyreUtilization": peak_utilization,
+        "firstBrakingLimitStep": first_braking_limit_step,
+        "plannerReserveFraction": GRIP_PLANNER_RESERVE,
+        "plannerLapTimeS": controller.profile.lap_time_s,
+        "snapshots": snapshots,
+    }
+
+
 def export(output_path: Path) -> dict[str, Any]:
     track = load_track(TRACK_PATH)
     validation = validate_track(track)
@@ -207,6 +409,14 @@ def export(output_path: Path) -> dict[str, Any]:
         raise RuntimeError("validate_track default centerline count changed")
     path = build_baseline_path(track, sample_count=720)
     vehicle = benchmark_vehicle()
+    dynamic_vehicle = DynamicVehicleConfig.model_validate(_DYNAMIC_CAR_VALUES)
+    front_static_load_fraction = dynamic_vehicle.rear_axle_distance_m / dynamic_vehicle.wheelbase_m
+    grip_config_values = {
+        "schemaVersion": 1,
+        "gravityMps2": 9.80665,
+        "frontStaticLoadFraction": front_static_load_fraction,
+    }
+    road_load = ROAD_LOAD_PRESETS["standard"]
     track_hash = _sha256(TRACK_PATH)
     golden: dict[str, Any] = {}
     for cap_mps in SPEED_CAPS_MPS:
@@ -219,14 +429,14 @@ def export(output_path: Path) -> dict[str, Any]:
 
     road_load_golden: dict[str, dict[str, Any]] = {}
     for setup_id, caps in (("standard", SPEED_CAPS_MPS), ("low_drag", (32.0,))):
-        road_load = ROAD_LOAD_PRESETS[setup_id]
+        road_load_setup = ROAD_LOAD_PRESETS[setup_id]
         by_cap: dict[str, Any] = {}
         for cap_mps in caps:
             run = _golden_rollout(
                 track,
                 cap_mps,
                 setup_id=setup_id,
-                road_load=road_load,
+                road_load=road_load_setup,
             )
             by_cap[f"{cap_mps:g}"] = run
             print(
@@ -234,6 +444,18 @@ def export(output_path: Path) -> dict[str, Any]:
                 flush=True,
             )
         road_load_golden[setup_id] = by_cap
+
+    dynamic_grip_golden: dict[str, Any] = {}
+    for mu in GRIP_MU_VALUES:
+        grip = TyreGripConfig.model_validate({**grip_config_values, "mu": mu})
+        run = _dynamic_grip_rollout(track, dynamic_vehicle, grip, road_load)
+        dynamic_grip_golden[f"{mu:g}"] = run
+        print(
+            f"dynamic mu={mu:g}: {run['termination']} after {run['steps']} steps, "
+            f"progress {run['progressM']:.1f}m, peak utilization "
+            f"{run['peakTyreUtilization']:.3f}",
+            flush=True,
+        )
 
     fixture = {
         "schemaVersion": 1,
@@ -272,6 +494,9 @@ def export(output_path: Path) -> dict[str, Any]:
             "maxAccelerationMps2": float(vehicle.max_acceleration_mps2),
             "maxBrakingMps2": float(vehicle.max_braking_mps2),
         },
+        "dynamicVehicle": _dynamic_vehicle_json(dynamic_vehicle),
+        "gripConfig": grip_config_values,
+        "gripPlannerReserveFraction": GRIP_PLANNER_RESERVE,
         "initialState": _state_dict(benchmark_start(track, SEED)),
         "setups": {
             name: config.model_dump(mode="json", by_alias=True)
@@ -286,12 +511,14 @@ def export(output_path: Path) -> dict[str, Any]:
             "legacyZeroLoad": True,
             "baselineByCap": golden,
             "roadLoadBySetup": road_load_golden,
+            "dynamicGripByMu": dynamic_grip_golden,
         },
     }
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(
         json.dumps(fixture, separators=(",", ":"), allow_nan=False) + "\n",
         encoding="utf-8",
+        newline="\n",
     )
     print(f"Saved {output_path} ({output_path.stat().st_size} bytes)", flush=True)
     return fixture

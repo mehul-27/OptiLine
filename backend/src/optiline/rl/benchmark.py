@@ -15,12 +15,16 @@ from optiline.core.planning.config import (
     PLANNING_SCHEMA_VERSION,
     PlanningLimits,
 )
+from optiline.core.planning.contracts import SpeedProfile
 from optiline.core.planning.path import build_baseline_path
-from optiline.core.planning.speed_profile import build_speed_profile
+from optiline.core.planning.speed_profile import build_grip_speed_profile, build_speed_profile
 from optiline.core.track.schema import Track
 from optiline.core.vehicle.config import VEHICLE_SCHEMA_VERSION, VehicleConfig
+from optiline.core.vehicle.dynamic_config import DynamicVehicleConfig
+from optiline.core.vehicle.dynamic_state import DynamicVehicleState
 from optiline.core.vehicle.road_load import RoadLoadConfig
-from optiline.core.vehicle.state import VehicleState
+from optiline.core.vehicle.state import VehicleControl, VehicleState
+from optiline.core.vehicle.tyre_grip import TyreGripConfig
 from optiline.rl.env import DrivingEnv
 
 Float32Array = npt.NDArray[np.float32]
@@ -31,6 +35,7 @@ _START_HEADING_VARIATION_RAD = 0.08
 _SPEED_GAIN_PER_S = 1.5
 _HEADING_GAIN = 0.8
 _LATERAL_GAIN_PER_S = 0.7
+_DYNAMIC_SPEED_LOOKAHEAD_M = 20.0
 _OBSERVATION_OFFSET_SCALE_M = 5.0
 _OBSERVATION_CURVATURE_SCALE_M = 10.0
 
@@ -159,6 +164,101 @@ class CentrelineController:
             np.clip(acceleration / acceleration_limit, -1.0, 1.0),
         )
         return np.asarray([steering_action, longitudinal_action], dtype=np.float32)
+
+
+class DynamicCentrelineController:
+    """M4.1 path-following controller with a combined-grip speed profile.
+
+    The target point is interpolated from the validated centreline at a
+    speed-dependent lookahead. Controls are returned in physical SI units.
+    """
+
+    def __init__(
+        self,
+        track: Track,
+        vehicle: DynamicVehicleConfig,
+        tyre_grip: TyreGripConfig,
+        *,
+        road_load: RoadLoadConfig | None = None,
+        reserve_fraction: float = 0.40,
+        sample_count: int = _PATH_SAMPLE_COUNT,
+    ) -> None:
+        self._vehicle = vehicle
+        self._road_load = road_load
+        self._path = build_baseline_path(track, sample_count=sample_count)
+        self._profile = build_grip_speed_profile(
+            self._path,
+            vehicle,
+            tyre_grip,
+            reserve_fraction=reserve_fraction,
+            road_load=road_load,
+        )
+        self._profile_s = np.asarray([sample.s_m for sample in self._profile.samples])
+        self._profile_speeds = np.asarray([sample.speed_mps for sample in self._profile.samples])
+
+    @property
+    def profile(self) -> SpeedProfile:
+        """The cyclic grip-aware plan used by this controller."""
+        return self._profile
+
+    def __call__(
+        self,
+        state: DynamicVehicleState,
+        projected_arc_m: float,
+        target_point: tuple[float, float],
+    ) -> VehicleControl:
+        arc_length = projected_arc_m % self._path.length_m
+        speed_now = float(np.interp(arc_length, self._profile_s, self._profile_speeds))
+        speed_ahead = float(
+            np.interp(
+                (arc_length + _DYNAMIC_SPEED_LOOKAHEAD_M) % self._path.length_m,
+                self._profile_s,
+                self._profile_speeds,
+            ),
+        )
+        target_speed = min(speed_now, speed_ahead)
+        dx = target_point[0] - state.x_m
+        dy = target_point[1] - state.y_m
+        distance_squared = max(dx * dx + dy * dy, 1e-12)
+        curvature = (
+            2.0
+            * (-dx * math.sin(state.heading_rad) + dy * math.cos(state.heading_rad))
+            / distance_squared
+        )
+        wheelbase = self._vehicle.wheelbase_m
+        understeer = (
+            self._vehicle.mass_kg
+            * (
+                self._vehicle.rear_axle_distance_m
+                / self._vehicle.front_cornering_stiffness_n_per_rad
+                - self._vehicle.front_axle_distance_m
+                / self._vehicle.rear_cornering_stiffness_n_per_rad
+            )
+            / wheelbase
+        )
+        steering = math.atan(wheelbase * curvature) + understeer * curvature * state.v_x_mps**2
+        steering = float(
+            np.clip(
+                steering,
+                -self._vehicle.max_steering_angle_rad,
+                self._vehicle.max_steering_angle_rad,
+            ),
+        )
+
+        acceleration = _SPEED_GAIN_PER_S * (target_speed - state.v_x_mps)
+        if self._road_load is not None:
+            acceleration += self._road_load.resistance_acceleration_mps2(
+                target_speed,
+                mass_kg=self._vehicle.mass_kg,
+            )
+        acceleration = float(
+            np.clip(
+                acceleration,
+                -self._vehicle.max_braking_mps2,
+                self._vehicle.max_acceleration_mps2,
+            ),
+        )
+        return VehicleControl(steering, acceleration)
 
 
 def evaluate(

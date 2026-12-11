@@ -71,6 +71,8 @@ class DrivingEpisode:
         self._dt_s = dt_s
         self._max_steps = max_steps
         self._centreline = report.summary.centerline
+        self._closed_x = np.append(self._centreline[:, 0], self._centreline[0, 0])
+        self._closed_y = np.append(self._centreline[:, 1], self._centreline[0, 1])
         self._displacements = np.roll(self._centreline, -1, axis=0) - self._centreline
         self._segment_lengths = np.linalg.norm(self._displacements, axis=1)
         self._arc_lengths = np.concatenate(([0.0], np.cumsum(self._segment_lengths)))
@@ -131,6 +133,19 @@ class DrivingEpisode:
             self._dt_s,
             road_load=self._road_load,
         )
+        return self.advance_state(state)
+
+    def advance_state(self, state: VehicleState) -> EpisodeStep:
+        """Record a state produced by another integrator against episode geometry.
+
+        This keeps the progress, finite-gate, corridor-chord and timeout rules
+        shared by kinematic and dynamic vehicle simulations.
+        """
+        previous = self._last
+        if previous.termination is not None:
+            raise RuntimeError("reset the episode before stepping after termination")
+        if state.speed_mps > self._vehicle.max_speed_mps:
+            raise ValueError("state speed exceeds vehicle max_speed_mps")
         start = (previous.state.x_m, previous.state.y_m)
         end = (state.x_m, state.y_m)
         self._steps += 1
@@ -175,6 +190,20 @@ class DrivingEpisode:
         ahead = (arc_length + lookahead_m) % self.track_length_m
         curvature = float(np.interp(ahead, self._arc_lengths, self._curvature))
         return float(offset), heading_error, curvature
+
+    @property
+    def projected_arc_m(self) -> float:
+        """Current rear-axle projection along the validated closed centreline."""
+        return self._projection[0]
+
+    def centerline_point_ahead(self, distance_m: float) -> tuple[float, float]:
+        """Interpolate the validated centreline at a wrapped distance ahead."""
+        if not math.isfinite(distance_m):
+            raise ValueError("distance_m must be finite")
+        arc = (self._projection[0] + distance_m) % self.track_length_m
+        x = float(np.interp(arc, self._arc_lengths, self._closed_x))
+        y = float(np.interp(arc, self._arc_lengths, self._closed_y))
+        return x, y
 
     def _project(self, position: Point2D) -> tuple[float, FloatArray, int]:
         projected, segment, fraction, _ = project_point_to_closed_polyline(

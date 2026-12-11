@@ -1,5 +1,7 @@
 export type Point = readonly [number, number];
-export type ReplayFrame = [number, number, number, number, number, number, number, number];
+export type ReplayFrame = [number, number, number, number, number, number, number, number, number?];
+
+import { axleUtilization, blendState, dynamicGripStep, lowSpeedBlend, staticGripLateralAccel, wheelbaseM, type DynamicState, type GripConfig } from "./sandboxDynamics.ts";
 
 export interface SandboxFixture {
   schemaVersion: 1;
@@ -22,6 +24,9 @@ export interface SandboxFixture {
     maxAccelerationMps2: number;
     maxBrakingMps2: number;
   };
+  dynamicVehicle?: import("./sandboxDynamics").DynamicVehicleConfig;
+  gripConfig?: GripConfig;
+  gripPlannerReserveFraction?: number;
   setups?: Record<string, RoadLoadConfig>;
   initialState: { x: number; y: number; heading: number; speed: number };
   golden?: unknown;
@@ -43,6 +48,7 @@ export interface SandboxRun {
   lapTime: number | null;
   speedCapMps: number;
   setupId: string;
+  gripMu?: number;
   frames: ReplayFrame[];
 }
 
@@ -60,6 +66,12 @@ const OBSERVATION_CURVATURE_SCALE_M = 10;
 const PROGRESS_INTERVAL_STEPS = 250;
 const GEOMETRY_EPSILON = 1e-10;
 
+function replayFrame(t: number, x: number, y: number, heading: number, speed: number, throttle: number, brake: number, progress: number, utilization?: number): ReplayFrame {
+  const base: ReplayFrame = [t, x, y, heading, speed, throttle, brake, progress];
+  if (utilization !== undefined) base.push(utilization);
+  return base;
+}
+
 interface ProjectedPoint {
   s: number;
   x: number;
@@ -72,6 +84,9 @@ interface State {
   y: number;
   heading: number;
   speed: number;
+  vx?: number;
+  vy?: number;
+  yawRate?: number;
 }
 
 function wrapAngle(value: number): number {
@@ -101,14 +116,18 @@ function round(value: number, digits: number): number {
   return Math.round(value * factor) / factor;
 }
 
-function buildSpeedProfile(fixture: SandboxFixture, speedCap: number): number[] {
+function buildSpeedProfile(fixture: SandboxFixture, speedCap: number, gripMu?: number, roadLoad?: RoadLoadConfig): number[] {
   const samples = fixture.baselinePath.samples;
   const count = samples.length - 1;
   const distances = samples.slice(0, count).map((sample, index) => samples[index + 1].s - sample.s);
+  const reserve = gripMu === undefined ? 1 : fixture.gripPlannerReserveFraction ?? 0.4;
+  const lateralLimit = gripMu !== undefined && fixture.gripConfig
+    ? reserve * staticGripLateralAccel(gripMu, fixture.gripConfig.gravityMps2)
+    : LATERAL_ACCELERATION_MPS2;
   const speeds = samples.slice(0, count).map((sample) => {
     const curveLimit = sample.curvature === 0
       ? speedCap
-      : Math.sqrt(LATERAL_ACCELERATION_MPS2 / Math.abs(sample.curvature));
+      : Math.sqrt(lateralLimit / Math.abs(sample.curvature));
     return Math.min(speedCap, curveLimit);
   });
 
@@ -116,7 +135,15 @@ function buildSpeedProfile(fixture: SandboxFixture, speedCap: number): number[] 
     let changed = false;
     for (let index = 0; index < count; index += 1) {
       const next = (index + 1) % count;
-      const candidate = Math.sqrt(speeds[index] ** 2 + 2 * fixture.vehicle.maxAccelerationMps2 * distances[index]);
+      const lateralDemand = speeds[index] ** 2 * Math.abs(samples[index].curvature);
+      const circleLongitudinal = gripMu === undefined || !fixture.gripConfig
+        ? fixture.vehicle.maxAccelerationMps2
+        : Math.sqrt(Math.max(0, lateralLimit ** 2 - lateralDemand ** 2));
+      let accelLimit = Math.min(fixture.vehicle.maxAccelerationMps2, circleLongitudinal);
+      if (gripMu !== undefined && fixture.gripConfig) {
+        accelLimit = Math.max(0, accelLimit - roadLoadAcceleration(speeds[index], roadLoad, fixture.dynamicVehicle?.massKg));
+      }
+      const candidate = Math.sqrt(speeds[index] ** 2 + 2 * accelLimit * distances[index]);
       if (candidate < speeds[next] - 1e-12) {
         speeds[next] = candidate;
         changed = true;
@@ -124,7 +151,15 @@ function buildSpeedProfile(fixture: SandboxFixture, speedCap: number): number[] 
     }
     for (let index = count - 1; index >= 0; index -= 1) {
       const next = (index + 1) % count;
-      const candidate = Math.sqrt(speeds[next] ** 2 + 2 * fixture.vehicle.maxBrakingMps2 * distances[index]);
+      const lateralDemand = speeds[next] ** 2 * Math.abs(samples[next].curvature);
+      const circleLongitudinal = gripMu === undefined || !fixture.gripConfig
+        ? fixture.vehicle.maxBrakingMps2
+        : Math.sqrt(Math.max(0, lateralLimit ** 2 - lateralDemand ** 2));
+      let brakeLimit = Math.min(fixture.vehicle.maxBrakingMps2, circleLongitudinal);
+      if (gripMu !== undefined && fixture.gripConfig) {
+        brakeLimit += roadLoadAcceleration(speeds[next], roadLoad, fixture.dynamicVehicle?.massKg);
+      }
+      const candidate = Math.sqrt(speeds[next] ** 2 + 2 * brakeLimit * distances[index]);
       if (candidate < speeds[index] - 1e-12) {
         speeds[index] = candidate;
         changed = true;
@@ -161,6 +196,22 @@ function project(point: Point, points: Point[], arcLengths: number[]): Projected
     }
   }
   return { s: bestS, x: bestX, y: bestY, segment: bestSegment };
+}
+
+function pointAtArcLength(s: number, points: Point[], arcLengths: number[], trackLength: number): Point {
+  const target = positiveModulo(s, trackLength);
+  let low = 0;
+  let high = arcLengths.length - 1;
+  while (high - low > 1) {
+    const middle = (low + high) >> 1;
+    if (arcLengths[middle] <= target) low = middle;
+    else high = middle;
+  }
+  const start = points[low % points.length];
+  const end = points[(low + 1) % points.length];
+  const span = arcLengths[low + 1] - arcLengths[low];
+  const fraction = span > 0 ? (target - arcLengths[low]) / span : 0;
+  return [start[0] + fraction * (end[0] - start[0]), start[1] + fraction * (end[1] - start[1])];
 }
 
 function pointInRing(point: Point, ring: Point[]): { inside: boolean; edge: boolean } {
@@ -244,6 +295,7 @@ async function simulateRun(
   fixture: SandboxFixture,
   speedCap: number,
   setupId: string,
+  gripMu: number | undefined,
   index: 0 | 1,
   onProgress: (progress: SimulationProgress) => void,
 ): Promise<SandboxRun> {
@@ -258,9 +310,18 @@ async function simulateRun(
   const curvature = [...fixture.centerline.curvature, fixture.centerline.curvature[0]];
   const pathSamples = fixture.baselinePath.samples;
   const pathS = pathSamples.map((sample) => sample.s);
-  const pathSpeed = buildSpeedProfile(fixture, speedCap);
-  const vehicle = fixture.vehicle;
   const roadLoad = roadLoadForSetup(fixture, setupId);
+  const pathSpeed = buildSpeedProfile(fixture, speedCap, gripMu, roadLoad);
+  const vehicle = fixture.vehicle;
+  const dynamicVehicle = gripMu === undefined || !fixture.dynamicVehicle
+    ? undefined
+    : { ...fixture.dynamicVehicle, maxSpeedMps: speedCap };
+  const gripConfig = gripMu === undefined || !fixture.gripConfig
+    ? undefined
+    : { ...fixture.gripConfig, mu: gripMu };
+  if (gripMu !== undefined && (!dynamicVehicle || !gripConfig || !(gripMu > 0))) {
+    throw new Error("Grip simulation requires dynamicVehicle and gripConfig fixture data, plus a positive μ");
+  }
   const gate = fixture.track.gate.line;
   const gateDx = gate[1][0] - gate[0][0];
   const gateDy = gate[1][1] - gate[0][1];
@@ -270,7 +331,7 @@ async function simulateRun(
   const orientation = -tangent[1] * forward[0] + tangent[0] * forward[1] > 0 ? 1 : -1;
   const normal: Point = [-tangent[1] * orientation, tangent[0] * orientation];
   const start = fixture.initialState;
-  let state: State = { ...start };
+  let state: State = { ...start, ...(dynamicVehicle ? { vx: start.speed, vy: 0, yawRate: 0 } : {}) };
   let projection = project([state.x, state.y], points, cumulative);
   const initialSide = gateSide([state.x, state.y], gate[0], normal);
   let lapStart = initialSide === 0 && pointOnGate([state.x, state.y], gate, tangent, gateLength) ? 0 : null;
@@ -279,42 +340,113 @@ async function simulateRun(
   let steps = 0;
   let outcome: SandboxRun["outcome"] = "time_limit";
   let lapTime: number | null = null;
-  const frames: ReplayFrame[] = [[0, round(state.x, 3), round(state.y, 3), round(state.heading, 5), round(state.speed, 3), 0, 0, 0]];
+  const frames: ReplayFrame[] = [replayFrame(0, round(state.x, 3), round(state.y, 3), round(state.heading, 5), round(state.speed, 3), 0, 0, 0, gripMu === undefined ? undefined : 0)];
 
   while (steps < fixture.maxSteps) {
-    const arcLength = positiveModulo(progress, pathSamples[pathSamples.length - 1].s);
-    const targetSpeed = interpolate(arcLength, pathS, pathSpeed);
-    const [offset, headingError, upcomingCurvature] = observationFeatures(fixture, state, projection, cumulative, trackLength, curvature);
-    const normalizedSpeed = Math.fround(state.speed / speedCap) * speedCap;
-    const observedOffset = OBSERVATION_OFFSET_SCALE_M * Math.atanh(
-      Math.max(-0.999999, Math.min(0.999999, Math.fround(Math.tanh(offset / OBSERVATION_OFFSET_SCALE_M)))),
+    const arcLength = positiveModulo(gripMu === undefined ? progress : projection.s, pathSamples[pathSamples.length - 1].s);
+    let targetSpeed = interpolate(arcLength, pathS, pathSpeed);
+    if (gripMu !== undefined) {
+      targetSpeed = Math.min(targetSpeed, interpolate(positiveModulo(arcLength + 20, pathSamples[pathSamples.length - 1].s), pathS, pathSpeed));
+    }
+    const [offset, headingError, upcomingCurvature] = gripMu === undefined
+      ? observationFeatures(fixture, state, projection, cumulative, trackLength, curvature)
+      : [0, 0, 0];
+    const dynamicState: DynamicState | undefined = dynamicVehicle ? {
+      x: state.x, y: state.y, heading: state.heading,
+      vx: state.vx ?? state.speed, vy: state.vy ?? 0, yawRate: state.yawRate ?? 0,
+    } : undefined;
+    const gripEnabled = dynamicVehicle !== undefined && gripConfig !== undefined && gripMu !== undefined && dynamicState !== undefined;
+    let steeringAction: number;
+    let longitudinalAction: number;
+    let steering: number;
+    let commandedAcceleration: number;
+    if (gripEnabled) {
+      // Mirror the tuned dynamic-only pure-pursuit controller; target selection
+      // uses projected track arc, while replay pedal channels remain hardware-normalized.
+      const lookahead = Math.max(6, 1.4 * dynamicState.vx);
+      const target = pointAtArcLength(projection.s + lookahead, points, cumulative, trackLength);
+      const dx = target[0] - dynamicState.x;
+      const dy = target[1] - dynamicState.y;
+      const distanceSquared = Math.max(dx * dx + dy * dy, 1e-12);
+      const wheelbase = wheelbaseM(dynamicVehicle);
+      const curvatureCommand = 2 * (-dx * Math.sin(dynamicState.heading) + dy * Math.cos(dynamicState.heading)) / distanceSquared;
+      const understeer = dynamicVehicle.massKg
+        * (dynamicVehicle.rearAxleDistanceM / dynamicVehicle.frontCorneringStiffnessNPerRad
+          - dynamicVehicle.frontAxleDistanceM / dynamicVehicle.rearCorneringStiffnessNPerRad)
+        / wheelbase;
+      steering = Math.max(-dynamicVehicle.maxSteeringAngleRad, Math.min(
+        dynamicVehicle.maxSteeringAngleRad,
+        Math.atan(wheelbase * curvatureCommand) + understeer * curvatureCommand * dynamicState.vx ** 2,
+      ));
+      steeringAction = steering / dynamicVehicle.maxSteeringAngleRad;
+      const acceleration = SPEED_GAIN_PER_S * (targetSpeed - dynamicState.vx)
+        + roadLoadAcceleration(targetSpeed, roadLoad, dynamicVehicle.massKg);
+      const accelLimit = acceleration >= 0
+        ? dynamicVehicle.maxAccelerationMps2
+        : dynamicVehicle.maxBrakingMps2;
+      commandedAcceleration = Math.max(-dynamicVehicle.maxBrakingMps2, Math.min(dynamicVehicle.maxAccelerationMps2, acceleration));
+      longitudinalAction = commandedAcceleration / accelLimit;
+    } else {
+      const stateSpeed = state.vx === undefined ? state.speed : Math.hypot(state.vx, state.vy ?? 0);
+      const normalizedSpeed = Math.fround(stateSpeed / speedCap) * speedCap;
+      const observedOffset = OBSERVATION_OFFSET_SCALE_M * Math.atanh(
+        Math.max(-0.999999, Math.min(0.999999, Math.fround(Math.tanh(offset / OBSERVATION_OFFSET_SCALE_M)))),
+      );
+      const observedHeadingError = Math.atan2(
+        Math.fround(Math.sin(headingError)),
+        Math.fround(Math.cos(headingError)),
+      );
+      const observedCurvature = Math.atanh(
+        Math.max(-0.999999, Math.min(0.999999, Math.fround(Math.tanh(OBSERVATION_CURVATURE_SCALE_M * upcomingCurvature)))),
+      ) / OBSERVATION_CURVATURE_SCALE_M;
+      const desiredSteering = Math.atan(vehicle.wheelbaseM * observedCurvature)
+        - HEADING_GAIN * observedHeadingError
+        - Math.atan2(LATERAL_GAIN_PER_S * observedOffset, Math.max(normalizedSpeed, 1));
+      steeringAction = Math.fround(Math.max(-1, Math.min(1, desiredSteering / vehicle.maxSteeringAngleRad)));
+      const acceleration = SPEED_GAIN_PER_S * (targetSpeed - normalizedSpeed)
+        + roadLoadAcceleration(targetSpeed, roadLoad);
+      const accelLimit = acceleration >= 0 ? vehicle.maxAccelerationMps2 : vehicle.maxBrakingMps2;
+      longitudinalAction = Math.fround(Math.max(-1, Math.min(1, acceleration / accelLimit)));
+      steering = steeringAction * vehicle.maxSteeringAngleRad;
+      commandedAcceleration = longitudinalAction * accelLimit;
+    }
+    const longitudinalLoad = roadLoadAcceleration(
+      dynamicState ? dynamicState.vx : state.speed,
+      roadLoad,
+      dynamicVehicle?.massKg,
     );
-    const observedHeadingError = Math.atan2(
-      Math.fround(Math.sin(headingError)),
-      Math.fround(Math.cos(headingError)),
-    );
-    const observedCurvature = Math.atanh(
-      Math.max(-0.999999, Math.min(0.999999, Math.fround(Math.tanh(OBSERVATION_CURVATURE_SCALE_M * upcomingCurvature)))),
-    ) / OBSERVATION_CURVATURE_SCALE_M;
-    const desiredSteering = Math.atan(vehicle.wheelbaseM * observedCurvature)
-      - HEADING_GAIN * observedHeadingError
-      - Math.atan2(LATERAL_GAIN_PER_S * observedOffset, Math.max(normalizedSpeed, 1));
-    const steeringAction = Math.fround(Math.max(-1, Math.min(1, desiredSteering / vehicle.maxSteeringAngleRad)));
-    const acceleration = SPEED_GAIN_PER_S * (targetSpeed - normalizedSpeed)
-      + roadLoadAcceleration(targetSpeed, roadLoad);
-    const accelLimit = acceleration >= 0 ? vehicle.maxAccelerationMps2 : vehicle.maxBrakingMps2;
-    const longitudinalAction = Math.fround(Math.max(-1, Math.min(1, acceleration / accelLimit)));
-    const steering = steeringAction * vehicle.maxSteeringAngleRad;
-    const commandedAcceleration = longitudinalAction * accelLimit;
-    const longitudinalLoad = roadLoadAcceleration(state.speed, roadLoad);
-    const speed = Math.min(speedCap, Math.max(0, state.speed + (commandedAcceleration - longitudinalLoad) * fixture.dtS));
-    const heading = wrapAngle(state.heading + (speed / vehicle.wheelbaseM) * Math.tan(steering) * fixture.dtS);
-    const next: State = {
-      x: state.x + speed * Math.cos(heading) * fixture.dtS,
-      y: state.y + speed * Math.sin(heading) * fixture.dtS,
-      heading,
-      speed,
-    };
+    let next: State;
+    let intervalUtilization = 0;
+    if (gripEnabled) {
+      const control = { steering, acceleration: commandedAcceleration };
+      const util = axleUtilization(dynamicState, control, dynamicVehicle, gripConfig, gripMu);
+      intervalUtilization = Math.max(util.front, util.rear);
+      const blend = lowSpeedBlend(dynamicState.vx, dynamicVehicle);
+      const dynamicNext = blend <= 0
+        ? dynamicState
+        : dynamicGripStep(dynamicState, control, dynamicVehicle, gripConfig, gripMu, fixture.dtS, (speed) => roadLoadAcceleration(speed, roadLoad, dynamicVehicle.massKg));
+      const kinematicAccelLimit = gripConfig && gripMu !== undefined
+        ? gripMu * gripConfig.gravityMps2
+        : Infinity;
+      const kinematicCommand = Math.max(-kinematicAccelLimit, Math.min(kinematicAccelLimit, commandedAcceleration));
+      const kinematicLoad = roadLoadAcceleration(dynamicState.vx, roadLoad, dynamicVehicle.massKg);
+      const kinematicSpeed = Math.min(dynamicVehicle.maxSpeedMps, Math.max(0, dynamicState.vx + (kinematicCommand - kinematicLoad) * fixture.dtS));
+      const kinematicHeading = wrapAngle(state.heading + (kinematicSpeed / wheelbaseM(dynamicVehicle)) * Math.tan(steering) * fixture.dtS);
+      const kinematic: DynamicState = {
+        x: state.x + kinematicSpeed * Math.cos(kinematicHeading) * fixture.dtS,
+        y: state.y + kinematicSpeed * Math.sin(kinematicHeading) * fixture.dtS,
+        heading: kinematicHeading,
+        vx: kinematicSpeed,
+        vy: 0,
+        yawRate: (kinematicSpeed / wheelbaseM(dynamicVehicle)) * Math.tan(steering),
+      };
+      const stepped = blend <= 0 ? kinematic : blend >= 1 ? dynamicNext : blendState(kinematic, dynamicNext, blend);
+      next = { x: stepped.x, y: stepped.y, heading: stepped.heading, speed: Math.hypot(stepped.vx, stepped.vy), vx: stepped.vx, vy: stepped.vy, yawRate: stepped.yawRate };
+    } else {
+      const speed = Math.min(speedCap, Math.max(0, state.speed + (commandedAcceleration - longitudinalLoad) * fixture.dtS));
+      const heading = wrapAngle(state.heading + (speed / vehicle.wheelbaseM) * Math.tan(steering) * fixture.dtS);
+      next = { x: state.x + speed * Math.cos(heading) * fixture.dtS, y: state.y + speed * Math.sin(heading) * fixture.dtS, heading, speed };
+    }
     steps += 1;
     const movementStart: Point = [state.x, state.y];
     const movementEnd: Point = [next.x, next.y];
@@ -323,7 +455,7 @@ async function simulateRun(
     if (!corridorCoversSegment(movementStart, movementEnd, fixture.track.outer, fixture.track.inner)) {
       outcome = "off_track";
       state = next;
-      frames.push([round(steps * fixture.dtS, 1), round(state.x, 3), round(state.y, 3), round(state.heading, 5), round(state.speed, 3), round(Math.max(longitudinalAction, 0), 3), round(Math.max(-longitudinalAction, 0), 3), round(progress, 3)]);
+      frames.push(replayFrame(round(steps * fixture.dtS, 1), round(state.x, 3), round(state.y, 3), round(state.heading, 5), round(state.speed, 3), round(Math.max(longitudinalAction, 0), 3), round(Math.max(-longitudinalAction, 0), 3), round(progress, 3), gripMu === undefined ? undefined : round(intervalUtilization, 6)));
       break;
     }
 
@@ -339,7 +471,7 @@ async function simulateRun(
     }
     state = next;
     projection = nextProjection;
-    frames.push([round(steps * fixture.dtS, 1), round(state.x, 3), round(state.y, 3), round(state.heading, 5), round(state.speed, 3), round(Math.max(longitudinalAction, 0), 3), round(Math.max(-longitudinalAction, 0), 3), round(progress, 3)]);
+    frames.push(replayFrame(round(steps * fixture.dtS, 1), round(state.x, 3), round(state.y, 3), round(state.heading, 5), round(state.speed, 3), round(Math.max(longitudinalAction, 0), 3), round(Math.max(-longitudinalAction, 0), 3), round(progress, 3), gripMu === undefined ? undefined : round(intervalUtilization, 6)));
     if (outcome === "lap_complete") break;
 
     if (steps % PROGRESS_INTERVAL_STEPS === 0) {
@@ -354,6 +486,7 @@ async function simulateRun(
     lapTime,
     speedCapMps: speedCap,
     setupId,
+    ...(gripMu === undefined ? {} : { gripMu }),
     frames,
   };
 }
@@ -385,12 +518,13 @@ function roadLoadForSetup(fixture: SandboxFixture, setupId: string): RoadLoadCon
   return config;
 }
 
-function roadLoadAcceleration(speedMps: number, config: RoadLoadConfig | undefined): number {
+function roadLoadAcceleration(speedMps: number, config: RoadLoadConfig | undefined, massKg = config?.massKg): number {
   if (!config || speedMps <= 0) return 0;
+  const referenceMassKg = massKg ?? config.massKg;
   const aerodynamicForceN = 0.5 * config.airDensityKgM3 * config.dragCoefficient
     * config.frontalAreaM2 * speedMps ** 2;
-  const rollingResistanceN = config.rollingResistanceCoefficient * config.massKg * config.gravityMps2;
-  return (aerodynamicForceN + rollingResistanceN) / config.massKg;
+  return aerodynamicForceN / referenceMassKg
+    + config.rollingResistanceCoefficient * config.gravityMps2;
 }
 
 function observationFeatures(
@@ -442,11 +576,50 @@ export async function simulateBaselineCaps(
   caps: [number, number],
   onProgress: (progress: SimulationProgress) => void,
   setupIds: [string, string] = ["standard", "standard"],
+  grips?: [number, number],
 ): Promise<[SandboxRun, SandboxRun]> {
   if (fixture.schemaVersion !== 1) throw new Error("Unsupported sandbox fixture schema");
   if (fixture.centerline.points.length !== fixture.centerline.curvature.length) throw new Error("Centerline curvature length mismatch");
   if (fixture.baselinePath.samples.length < 4) throw new Error("Baseline path is missing");
-  const first = await simulateRun(fixture, caps[0], setupIds[0], 0, onProgress);
-  const second = await simulateRun(fixture, caps[1], setupIds[1], 1, onProgress);
+  if (grips) {
+    if (grips.some((mu) => !Number.isFinite(mu) || mu <= 0)) {
+      throw new Error("Grip values must be finite positive numbers");
+    }
+    const dynamic = fixture.dynamicVehicle;
+    if (!dynamic || dynamic.schemaVersion !== 1 || dynamic.modelType !== "dynamic_single_track") {
+      throw new Error("Grip simulation requires dynamicVehicle schemaVersion 1");
+    }
+    const dynamicValues = [
+      dynamic.massKg,
+      dynamic.yawInertiaKgM2,
+      dynamic.frontAxleDistanceM,
+      dynamic.rearAxleDistanceM,
+      dynamic.frontCorneringStiffnessNPerRad,
+      dynamic.rearCorneringStiffnessNPerRad,
+      dynamic.maxSteeringAngleRad,
+      dynamic.maxAccelerationMps2,
+      dynamic.maxBrakingMps2,
+      dynamic.maxSpeedMps,
+      dynamic.lowSpeedTransitionStartMps,
+      dynamic.lowSpeedTransitionEndMps,
+    ];
+    if (dynamicValues.some((value) => !Number.isFinite(value) || value <= 0)
+      || dynamic.lowSpeedTransitionEndMps <= dynamic.lowSpeedTransitionStartMps) {
+      throw new Error("Grip simulation has invalid dynamicVehicle values");
+    }
+    const grip = fixture.gripConfig;
+    if (!grip || grip.schemaVersion !== 1
+      || !Number.isFinite(grip.gravityMps2) || grip.gravityMps2 <= 0
+      || !Number.isFinite(grip.frontStaticLoadFraction)
+      || grip.frontStaticLoadFraction <= 0 || grip.frontStaticLoadFraction >= 1) {
+      throw new Error("Grip simulation requires valid gripConfig schemaVersion 1");
+    }
+    const reserve = fixture.gripPlannerReserveFraction ?? 0.4;
+    if (!Number.isFinite(reserve) || reserve <= 0 || reserve > 1) {
+      throw new Error("gripPlannerReserveFraction must be finite and in (0, 1]");
+    }
+  }
+  const first = await simulateRun(fixture, caps[0], setupIds[0], grips?.[0], 0, onProgress);
+  const second = await simulateRun(fixture, caps[1], setupIds[1], grips?.[1], 1, onProgress);
   return [first, second];
 }

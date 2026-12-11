@@ -1,4 +1,4 @@
-"""M3.1 dynamic single-track bicycle model with linear tyres.
+"""M3.1 dynamic single-track bicycle model with opt-in combined grip.
 
 The rear axle is the reference point. Body axes are +x forward and +y left;
 heading is counter-clockwise from world +x. The CG is ``l_r`` ahead of the
@@ -14,9 +14,11 @@ Slip angles use the rear-axle velocity convention:
     F_yf = C_f * alpha_f
     F_yr = C_r * alpha_r
 
-Positive steering, slip angle and lateral force are all to the left. Linear
-tyres are valid only for small slip angles and do not model saturation, load
-transfer, combined slip or high-slip behaviour.
+Positive steering, slip angle and lateral force are all to the left. By
+default, linear tyres are valid only for small slip angles and do not model
+saturation, load transfer, combined slip or high-slip behaviour. An opt-in
+static-load friction-circle branch clips combined force per axle; this remains
+an illustrative grip model rather than a calibrated tyre.
 
 Derivation of the CG-offset terms:
 
@@ -32,13 +34,14 @@ Equating ``m * a_CG`` to the body forces and using
 ``(v_x, v_y + (l_f + l_r) * r)`` and the rear axle velocity is
 ``(v_x, v_y)``.
 
-The longitudinal control is an acceleration-equivalent longitudinal force
-command, not the realised body acceleration. The model applies ``m * a_x`` at
-the vehicle body and also includes the front tyre's steering-induced
-longitudinal force ``-F_yf * sin(steering)``. The realised ``v_x_dot`` therefore
-also contains the steering drag, Coriolis and CG-offset terms. At zero
-steering, lateral velocity and yaw rate, the command and the realised
-longitudinal acceleration coincide.
+The longitudinal control is an acceleration-equivalent force request, not the
+realised body acceleration. Without grip enabled, ``m * a_x`` is applied at
+the body and front lateral force adds steering-induced longitudinal force
+``-F_yf * sin(steering)``. With grip enabled, the request is distributed over
+the axles by static normal load; each axle's local force vector is clipped to
+its friction circle, and the front vector is rotated by steering. Road load,
+when configured, is then subtracted as an external longitudinal force. The
+realised ``v_x_dot`` also contains Coriolis and CG-offset terms.
 
 The low-speed transition blends two states independently advanced by one
 timestep from the same initial state, control and timestep; it does not blend
@@ -60,7 +63,9 @@ from optiline.core.vehicle.dynamic_config import (
     DynamicVehicleConfig,
 )
 from optiline.core.vehicle.dynamic_state import DynamicVehicleState
+from optiline.core.vehicle.road_load import RoadLoadConfig
 from optiline.core.vehicle.state import VehicleControl, VehicleState
+from optiline.core.vehicle.tyre_grip import TyreGripConfig
 
 
 @dataclass(frozen=True)
@@ -145,6 +150,79 @@ def lateral_forces(
     )
 
 
+def _clip_friction_circle(
+    longitudinal_force_n: float,
+    lateral_force_n: float,
+    limit_n: float,
+) -> tuple[float, float, float]:
+    force_norm = math.hypot(longitudinal_force_n, lateral_force_n)
+    if force_norm > limit_n:
+        scale = limit_n / force_norm
+        return longitudinal_force_n * scale, lateral_force_n * scale, 1.0
+    return longitudinal_force_n, lateral_force_n, force_norm / limit_n
+
+
+def _combined_tire_forces(
+    v_x: float,
+    v_y: float,
+    yaw_rate: float,
+    control: VehicleControl,
+    config: DynamicVehicleConfig,
+    tyre_grip: TyreGripConfig,
+) -> tuple[float, float, float, float, float, float]:
+    """Return clipped local Fx/Fy for both axles plus peak force utilization."""
+    v_x_safe = max(v_x, 0.0)
+    front_beta = math.atan2(v_y + config.wheelbase_m * yaw_rate, v_x_safe)
+    rear_beta = math.atan2(v_y, v_x_safe)
+    front_lateral = config.front_cornering_stiffness_n_per_rad * (
+        control.steering_angle_rad - front_beta
+    )
+    rear_lateral = config.rear_cornering_stiffness_n_per_rad * -rear_beta
+
+    front_share = tyre_grip.front_static_load_fraction
+    front_normal_n = config.mass_kg * tyre_grip.gravity_mps2 * front_share
+    rear_normal_n = config.mass_kg * tyre_grip.gravity_mps2 * (1.0 - front_share)
+    friction_front_n = tyre_grip.mu * front_normal_n
+    friction_rear_n = tyre_grip.mu * rear_normal_n
+    commanded_longitudinal_n = config.mass_kg * control.longitudinal_acceleration_mps2
+    front_longitudinal, front_lateral, front_utilization = _clip_friction_circle(
+        front_share * commanded_longitudinal_n,
+        front_lateral,
+        friction_front_n,
+    )
+    rear_longitudinal, rear_lateral, rear_utilization = _clip_friction_circle(
+        (1.0 - front_share) * commanded_longitudinal_n,
+        rear_lateral,
+        friction_rear_n,
+    )
+    return (
+        front_longitudinal,
+        front_lateral,
+        rear_longitudinal,
+        rear_lateral,
+        front_utilization,
+        rear_utilization,
+    )
+
+
+def tyre_utilization(
+    state: DynamicVehicleState,
+    control: VehicleControl,
+    config: DynamicVehicleConfig,
+    tyre_grip: TyreGripConfig,
+) -> tuple[float, float]:
+    """Return pre-step front/rear fractions of each static-load friction circle."""
+    forces = _combined_tire_forces(
+        state.v_x_mps,
+        state.v_y_mps,
+        state.yaw_rate_radps,
+        control,
+        config,
+        tyre_grip,
+    )
+    return forces[4], forces[5]
+
+
 def _derivative_values(
     x: float,
     y: float,
@@ -154,6 +232,7 @@ def _derivative_values(
     yaw_rate: float,
     control: VehicleControl,
     config: DynamicVehicleConfig,
+    road_load: RoadLoadConfig | None = None,
 ) -> _Derivative:
     v_x_safe = max(v_x, 0.0)
     front_beta = math.atan2(
@@ -174,15 +253,46 @@ def _derivative_values(
     longitudinal_force = (
         config.mass_kg * control.longitudinal_acceleration_mps2 + front_longitudinal_body
     )
-    lateral_force = front_lateral_body + rear_lateral
+    return _body_force_derivative(
+        x,
+        y,
+        heading,
+        v_x_safe,
+        v_y,
+        yaw_rate,
+        longitudinal_force,
+        front_lateral_body,
+        rear_lateral,
+        config,
+        road_load,
+    )
+
+
+def _body_force_derivative(
+    x: float,
+    y: float,
+    heading: float,
+    v_x: float,
+    v_y: float,
+    yaw_rate: float,
+    longitudinal_force: float,
+    front_lateral_body: float,
+    rear_lateral_body: float,
+    config: DynamicVehicleConfig,
+    road_load: RoadLoadConfig | None,
+) -> _Derivative:
+    if road_load is not None:
+        longitudinal_force -= config.mass_kg * road_load.resistance_acceleration_mps2(
+            v_x,
+            mass_kg=config.mass_kg,
+        )
+    lateral_force = front_lateral_body + rear_lateral_body
     yaw_moment = (
         config.front_axle_distance_m * front_lateral_body
-        - config.rear_axle_distance_m * rear_lateral
+        - config.rear_axle_distance_m * rear_lateral_body
     )
     yaw_acceleration = yaw_moment / config.yaw_inertia_kg_m2
-
-    # Rear-axle reference: the CG is l_r ahead of the state point, so the
-    # rigid-body acceleration includes the CG-offset terms.
+    # Rear-axle reference: the CG is l_r ahead of the state point.
     v_x_dot = (
         longitudinal_force / config.mass_kg
         + yaw_rate * v_y
@@ -190,14 +300,12 @@ def _derivative_values(
     )
     v_y_dot = (
         lateral_force / config.mass_kg
-        - yaw_rate * v_x_safe
+        - yaw_rate * v_x
         - yaw_acceleration * config.rear_axle_distance_m
     )
-    x_dot = v_x_safe * math.cos(heading) - v_y * math.sin(heading)
-    y_dot = v_x_safe * math.sin(heading) + v_y * math.cos(heading)
     derivative = _Derivative(
-        x_dot_mps=x_dot,
-        y_dot_mps=y_dot,
+        x_dot_mps=v_x * math.cos(heading) - v_y * math.sin(heading),
+        y_dot_mps=v_x * math.sin(heading) + v_y * math.cos(heading),
         heading_dot_radps=yaw_rate,
         v_x_dot_mps2=v_x_dot,
         v_y_dot_mps2=v_y_dot,
@@ -215,6 +323,47 @@ def _derivative_values(
         "derivative",
     )
     return derivative
+
+
+def _grip_derivative_values(
+    x: float,
+    y: float,
+    heading: float,
+    v_x: float,
+    v_y: float,
+    yaw_rate: float,
+    control: VehicleControl,
+    config: DynamicVehicleConfig,
+    tyre_grip: TyreGripConfig,
+    road_load: RoadLoadConfig | None,
+) -> _Derivative:
+    v_x_safe = max(v_x, 0.0)
+    (
+        front_longitudinal,
+        front_lateral,
+        rear_longitudinal,
+        rear_lateral,
+        _,
+        _,
+    ) = _combined_tire_forces(v_x, v_y, yaw_rate, control, config, tyre_grip)
+
+    cos_steering = math.cos(control.steering_angle_rad)
+    sin_steering = math.sin(control.steering_angle_rad)
+    front_longitudinal_body = front_longitudinal * cos_steering - front_lateral * sin_steering
+    front_lateral_body = front_longitudinal * sin_steering + front_lateral * cos_steering
+    return _body_force_derivative(
+        x,
+        y,
+        heading,
+        v_x_safe,
+        v_y,
+        yaw_rate,
+        front_longitudinal_body + rear_longitudinal,
+        front_lateral_body,
+        rear_lateral,
+        config,
+        road_load,
+    )
 
 
 def _validate_step(
@@ -271,6 +420,7 @@ def _kinematic_next(
     control: VehicleControl,
     config: DynamicVehicleConfig,
     dt_s: float,
+    road_load: RoadLoadConfig | None = None,
 ) -> tuple[VehicleState, float]:
     kinematic_state = VehicleState(
         x_m=state.x_m,
@@ -283,9 +433,27 @@ def _kinematic_next(
         control,
         _kinematic_config(config),
         dt_s,
+        road_load=road_load,
     )
     yaw_rate = (next_state.speed_mps / config.wheelbase_m) * math.tan(control.steering_angle_rad)
     return next_state, yaw_rate
+
+
+def _kinematic_grip_control(
+    control: VehicleControl,
+    config: DynamicVehicleConfig,
+    tyre_grip: TyreGripConfig | None,
+) -> VehicleControl:
+    """Keep kinematic low-speed behavior while bounding longitudinal tire demand."""
+    if tyre_grip is None:
+        return control
+    longitudinal_limit = tyre_grip.mu * tyre_grip.gravity_mps2
+    acceleration = _clamp(
+        control.longitudinal_acceleration_mps2,
+        -min(config.max_braking_mps2, longitudinal_limit),
+        min(config.max_acceleration_mps2, longitudinal_limit),
+    )
+    return VehicleControl(control.steering_angle_rad, acceleration)
 
 
 def _kinematic_as_dynamic(
@@ -329,6 +497,7 @@ def _semi_implicit_step(
     control: VehicleControl,
     config: DynamicVehicleConfig,
     dt_s: float,
+    road_load: RoadLoadConfig | None = None,
 ) -> DynamicVehicleState:
     derivative = _derivative_values(
         state.x_m,
@@ -339,6 +508,7 @@ def _semi_implicit_step(
         state.yaw_rate_radps,
         control,
         config,
+        road_load,
     )
     v_x = _clamp(
         state.v_x_mps + dt_s * derivative.v_x_dot_mps2,
@@ -385,51 +555,45 @@ def _rk4_step(
     control: VehicleControl,
     config: DynamicVehicleConfig,
     dt_s: float,
+    *,
+    tyre_grip: TyreGripConfig | None = None,
+    road_load: RoadLoadConfig | None = None,
 ) -> DynamicVehicleState:
     initial = _vector_from_state(state)
-    k1 = _derivative_values(
-        initial.x,
-        initial.y,
-        initial.heading,
-        initial.v_x,
-        initial.v_y,
-        initial.yaw_rate,
-        control,
-        config,
-    )
+
+    def evaluate(vector: _StateVector) -> _Derivative:
+        if tyre_grip is None:
+            return _derivative_values(
+                vector.x,
+                vector.y,
+                vector.heading,
+                vector.v_x,
+                vector.v_y,
+                vector.yaw_rate,
+                control,
+                config,
+                road_load=road_load,
+            )
+        return _grip_derivative_values(
+            vector.x,
+            vector.y,
+            vector.heading,
+            vector.v_x,
+            vector.v_y,
+            vector.yaw_rate,
+            control,
+            config,
+            tyre_grip=tyre_grip,
+            road_load=road_load,
+        )
+
+    k1 = evaluate(initial)
     second = _add_scaled(initial, k1, dt_s / 2.0)
-    k2 = _derivative_values(
-        second.x,
-        second.y,
-        second.heading,
-        second.v_x,
-        second.v_y,
-        second.yaw_rate,
-        control,
-        config,
-    )
+    k2 = evaluate(second)
     third = _add_scaled(initial, k2, dt_s / 2.0)
-    k3 = _derivative_values(
-        third.x,
-        third.y,
-        third.heading,
-        third.v_x,
-        third.v_y,
-        third.yaw_rate,
-        control,
-        config,
-    )
+    k3 = evaluate(third)
     fourth = _add_scaled(initial, k3, dt_s)
-    k4 = _derivative_values(
-        fourth.x,
-        fourth.y,
-        fourth.heading,
-        fourth.v_x,
-        fourth.v_y,
-        fourth.yaw_rate,
-        control,
-        config,
-    )
+    k4 = evaluate(fourth)
     final = _StateVector(
         x=initial.x
         + dt_s / 6.0 * (k1.x_dot_mps + 2.0 * k2.x_dot_mps + 2.0 * k3.x_dot_mps + k4.x_dot_mps),
@@ -478,38 +642,60 @@ def step_dynamic_bicycle(
     control: VehicleControl,
     config: DynamicVehicleConfig,
     simulation_config: DynamicSimulationConfig,
+    *,
+    tyre_grip: TyreGripConfig | None = None,
+    road_load: RoadLoadConfig | None = None,
 ) -> DynamicVehicleState:
     """Advance the dynamic model by one configured fixed step."""
 
     _validate_step(state, control, config)
+    if tyre_grip is not None and simulation_config.integration_method != "rk4":
+        raise ValueError("tyre-grip integration requires integration_method='rk4'")
+    kinematic_control = _kinematic_grip_control(control, config, tyre_grip)
     blend = low_speed_blend_factor(state.v_x_mps, config)
     if blend <= 0.0:
         kinematic, kinematic_yaw_rate = _kinematic_next(
             state,
-            control,
+            kinematic_control,
             config,
             simulation_config.dt_s,
+            road_load,
         )
         return _kinematic_as_dynamic(kinematic, kinematic_yaw_rate, config)
 
-    if simulation_config.integration_method == "semi_implicit_euler":
+    if tyre_grip is not None:
+        substep_count = math.ceil(simulation_config.dt_s / 0.02)
+        substep_s = simulation_config.dt_s / substep_count
+        dynamic = state
+        for _ in range(substep_count):
+            dynamic = _rk4_step(
+                dynamic,
+                control,
+                config,
+                substep_s,
+                tyre_grip=tyre_grip,
+                road_load=road_load,
+            )
+    elif simulation_config.integration_method == "semi_implicit_euler":
         dynamic = _semi_implicit_step(
             state,
             control,
             config,
             simulation_config.dt_s,
+            road_load,
         )
     else:
-        dynamic = _rk4_step(state, control, config, simulation_config.dt_s)
+        dynamic = _rk4_step(state, control, config, simulation_config.dt_s, road_load=road_load)
 
     if blend >= 1.0:
         return dynamic
 
     kinematic, kinematic_yaw_rate = _kinematic_next(
         state,
-        control,
+        kinematic_control,
         config,
         simulation_config.dt_s,
+        road_load,
     )
     return _blend_states(
         kinematic,
@@ -525,12 +711,22 @@ def run_dynamic_steps(
     controls: Iterable[VehicleControl],
     config: DynamicVehicleConfig,
     simulation_config: DynamicSimulationConfig,
+    *,
+    tyre_grip: TyreGripConfig | None = None,
+    road_load: RoadLoadConfig | None = None,
 ) -> tuple[DynamicVehicleState, ...]:
     """Run a fixed-step dynamic sequence and return every state."""
 
     states = [initial_state]
     state = initial_state
     for control in controls:
-        state = step_dynamic_bicycle(state, control, config, simulation_config)
+        state = step_dynamic_bicycle(
+            state,
+            control,
+            config,
+            simulation_config,
+            tyre_grip=tyre_grip,
+            road_load=road_load,
+        )
         states.append(state)
     return tuple(states)

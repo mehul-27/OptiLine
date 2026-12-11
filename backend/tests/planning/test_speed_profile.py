@@ -11,7 +11,9 @@ from optiline.core.planning import (
     build_speed_profile,
     validate_speed_profile,
 )
+from optiline.core.planning.speed_profile import build_grip_speed_profile
 from optiline.core.vehicle.dynamic_config import DynamicVehicleConfig
+from optiline.core.vehicle.tyre_grip import TyreGripConfig
 
 
 def _rectangle_path(curvature: tuple[float, float, float, float]) -> BaselinePath:
@@ -128,6 +130,59 @@ def test_profile_is_deterministic(
     first = build_speed_profile(oval_path, planning_limits)
     second = build_speed_profile(oval_path, planning_limits)
     assert first == second
+
+
+def test_grip_profile_respects_remaining_circle_and_improves_with_mu(
+    oval_path,
+    vehicle_config: DynamicVehicleConfig,
+) -> None:
+    reserve = 0.85
+    common = {
+        "schema_version": 1,
+        "gravity_mps2": 9.80665,
+        "front_static_load_fraction": vehicle_config.rear_axle_distance_m
+        / vehicle_config.wheelbase_m,
+    }
+    low_grip = TyreGripConfig(mu=0.55, **common)
+    high_grip = TyreGripConfig(mu=1.0, **common)
+    low = build_grip_speed_profile(
+        oval_path, vehicle_config, low_grip, reserve_fraction=reserve
+    )
+    high = build_grip_speed_profile(
+        oval_path, vehicle_config, high_grip, reserve_fraction=reserve
+    )
+
+    assert low.samples[0].speed_mps == pytest.approx(low.samples[-1].speed_mps)
+    assert high.samples[0].speed_mps == pytest.approx(high.samples[-1].speed_mps)
+    assert all(
+        faster.speed_mps >= slower.speed_mps - 1e-9
+        for slower, faster in zip(low.samples, high.samples, strict=True)
+    )
+    assert any(
+        faster.speed_mps > slower.speed_mps + 1e-6
+        for slower, faster in zip(low.samples, high.samples, strict=True)
+    )
+
+    limit = reserve * low_grip.mu * low_grip.gravity_mps2
+    for sample in low.samples:
+        lateral = sample.speed_mps**2 * abs(sample.curvature_1_per_m)
+        assert lateral <= limit + 1e-8
+        assert math.sqrt(max(0.0, limit**2 - lateral**2)) >= -1e-12
+
+    interval_accels = low.interval_longitudinal_accelerations_mps2
+    assert any(value > 1e-4 for value in interval_accels)
+    assert any(value < -1e-4 for value in interval_accels)
+    for index, acceleration in enumerate(interval_accels):
+        demand_index = index if acceleration >= 0.0 else index + 1
+        sample = low.samples[demand_index]
+        lateral = sample.speed_mps**2 * abs(sample.curvature_1_per_m)
+        remaining = math.sqrt(max(0.0, limit**2 - lateral**2))
+        vehicle_limit = (
+            vehicle_config.max_acceleration_mps2
+            if acceleration >= 0.0
+            else vehicle_config.max_braking_mps2
+        )
+        assert abs(acceleration) <= min(vehicle_limit, remaining) + 1e-7
 
 
 def test_profile_validator_accepts_generated_profiles(

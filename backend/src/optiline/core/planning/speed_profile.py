@@ -9,6 +9,9 @@ import numpy as np
 from optiline.core.planning.config import PLANNING_SCHEMA_VERSION, PlanningLimits
 from optiline.core.planning.contracts import BaselinePath, SpeedProfile, SpeedProfileSample
 from optiline.core.planning.lap_time import compute_lap_time
+from optiline.core.vehicle.dynamic_config import DynamicVehicleConfig
+from optiline.core.vehicle.road_load import RoadLoadConfig
+from optiline.core.vehicle.tyre_grip import TyreGripConfig
 
 _CONVERGENCE_TOL = 1e-12
 
@@ -118,6 +121,149 @@ def build_speed_profile(
         source_track_id=path.source_track_id,
         path_length_m=path.length_m,
         unique_sample_count=unique_count,
+        closed=True,
+        samples=samples,
+        interval_longitudinal_accelerations_mps2=tuple(
+            float(value) for value in interval_accelerations
+        ),
+        lap_time_s=timing.lap_time_s,
+        limits=limits,
+    )
+
+
+def build_grip_speed_profile(
+    path: BaselinePath,
+    vehicle: DynamicVehicleConfig,
+    tyre_grip: TyreGripConfig,
+    *,
+    reserve_fraction: float = 0.40,
+    road_load: RoadLoadConfig | None = None,
+    max_iterations: int = 1000,
+) -> SpeedProfile:
+    """Build a cyclic profile with a combined lateral/longitudinal grip limit.
+
+    At each path sample the available longitudinal acceleration is
+    ``sqrt(max(0, (fraction * mu * g)^2 - (v^2 * abs(curvature))^2))``.
+    The forward pass evaluates that bound at the current sample; the backward
+    braking pass evaluates it at the next sample. This is a static-load
+    friction-circle planning approximation, not a tire-specific model.
+    """
+    if not math.isfinite(reserve_fraction) or not 0.0 < reserve_fraction <= 1.0:
+        raise ValueError("reserve_fraction must be finite and in (0, 1]")
+    if (
+        not isinstance(max_iterations, int)
+        or isinstance(max_iterations, bool)
+        or max_iterations < 1
+    ):
+        raise ValueError("max_iterations must be a positive integer")
+    if not path.closed or len(path.samples) != path.unique_sample_count + 1:
+        raise ValueError("grip speed-profile construction requires a closed path")
+
+    count = path.unique_sample_count
+    intervals = np.asarray(
+        [path.samples[index + 1].s_m - path.samples[index].s_m for index in range(count)],
+        dtype=np.float64,
+    )
+    if np.any(~np.isfinite(intervals)) or np.any(intervals <= 0.0):
+        raise ValueError("path intervals must be positive and finite")
+    curvature = np.asarray(
+        [abs(path.samples[index].curvature_1_per_m) for index in range(count)],
+        dtype=np.float64,
+    )
+    if np.any(~np.isfinite(curvature)):
+        raise ValueError("path curvature must be finite")
+
+    grip_limit = reserve_fraction * tyre_grip.mu * tyre_grip.gravity_mps2
+    speeds = np.full(count, vehicle.max_speed_mps, dtype=np.float64)
+    curved = curvature > 0.0
+    speeds[curved] = np.minimum(
+        speeds[curved],
+        np.sqrt(grip_limit / curvature[curved]),
+    )
+    if np.any(speeds <= 0.0) or np.any(~np.isfinite(speeds)):
+        raise ValueError("grip speed profile has invalid initial speed caps")
+
+    def longitudinal_capacity(speed: float, curve: float) -> float:
+        lateral = speed * speed * curve
+        return math.sqrt(max(0.0, grip_limit * grip_limit - lateral * lateral))
+
+    for _ in range(max_iterations):
+        changed = False
+        for index in range(count):
+            next_index = (index + 1) % count
+            acceleration = min(
+                vehicle.max_acceleration_mps2,
+                longitudinal_capacity(float(speeds[index]), float(curvature[index])),
+            )
+            if road_load is not None:
+                acceleration = max(
+                    0.0,
+                    acceleration
+                    - road_load.resistance_acceleration_mps2(
+                        float(speeds[index]),
+                        mass_kg=vehicle.mass_kg,
+                    ),
+                )
+            candidate = math.sqrt(
+                float(speeds[index] * speeds[index] + 2.0 * acceleration * intervals[index]),
+            )
+            if candidate < float(speeds[next_index]) - _CONVERGENCE_TOL:
+                speeds[next_index] = candidate
+                changed = True
+
+        for index in range(count - 1, -1, -1):
+            next_index = (index + 1) % count
+            braking = min(
+                vehicle.max_braking_mps2,
+                longitudinal_capacity(float(speeds[next_index]), float(curvature[next_index])),
+            )
+            if road_load is not None:
+                braking += road_load.resistance_acceleration_mps2(
+                    float(speeds[next_index]),
+                    mass_kg=vehicle.mass_kg,
+                )
+            candidate = math.sqrt(
+                float(speeds[next_index] * speeds[next_index] + 2.0 * braking * intervals[index]),
+            )
+            if candidate < float(speeds[index]) - _CONVERGENCE_TOL:
+                speeds[index] = candidate
+                changed = True
+        if not changed:
+            break
+    else:
+        raise ValueError("grip speed profile did not converge within max_iterations")
+
+    closed_speeds = np.concatenate((speeds, speeds[:1]))
+    interval_accelerations = (closed_speeds[1:] ** 2 - closed_speeds[:-1] ** 2) / (2.0 * intervals)
+    lateral_accelerations = closed_speeds**2 * np.append(curvature, curvature[:1])
+    limits = PlanningLimits(
+        schema_version=PLANNING_SCHEMA_VERSION,
+        max_speed_mps=vehicle.max_speed_mps,
+        max_longitudinal_acceleration_mps2=vehicle.max_acceleration_mps2,
+        max_braking_deceleration_mps2=vehicle.max_braking_mps2,
+        max_lateral_acceleration_mps2=grip_limit,
+        source_vehicle_name=vehicle.name,
+        source_vehicle_schema_version=vehicle.schema_version,
+        lateral_limit_source=(
+            f"illustrative static friction circle uses {reserve_fraction:.0%} "
+            "of nominal grip; not a measured tire property"
+        ),
+    )
+    timing = compute_lap_time(path, closed_speeds.tolist())
+    samples = tuple(
+        SpeedProfileSample(
+            s_m=path.samples[index].s_m,
+            speed_mps=float(closed_speeds[index]),
+            curvature_1_per_m=path.samples[index].curvature_1_per_m,
+            lateral_acceleration_mps2=float(lateral_accelerations[index]),
+        )
+        for index in range(count + 1)
+    )
+    return SpeedProfile(
+        schema_version=PLANNING_SCHEMA_VERSION,
+        source_track_id=path.source_track_id,
+        path_length_m=path.length_m,
+        unique_sample_count=count,
         closed=True,
         samples=samples,
         interval_longitudinal_accelerations_mps2=tuple(

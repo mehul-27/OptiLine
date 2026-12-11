@@ -115,6 +115,7 @@ h2 { font: 800 clamp(22px, 2.4vw, 31px)/1.12 var(--display); letter-spacing: -.0
 .pedals { display: grid; gap: 13px; margin-top: 16px; }
 .pedal { --signal: var(--throttle); }
 .pedal.brake { --signal: var(--red-dark); }
+.pedal.grip { --signal: #285673; }
 .pedal-label, .telemetry-title {
   display: flex; justify-content: space-between; align-items: baseline; gap: 6px;
   font: 700 11px var(--mono); text-transform: uppercase; letter-spacing: .08em;
@@ -136,8 +137,9 @@ meter::-moz-meter-bar { background: var(--signal); }
 .trace { margin-top: 5px; }
 .trace svg { display: block; width: 100%; height: 108px; }
 .trace-grid { stroke: var(--rule); stroke-width: 1; }
-.trace-throttle, .trace-brake { fill: none; stroke: var(--throttle); stroke-width: 1.5; }
+.trace-throttle, .trace-brake, .trace-grip { fill: none; stroke: var(--throttle); stroke-width: 1.5; }
 .trace-brake { stroke: var(--red); }
+.trace-grip { stroke: #285673; stroke-dasharray: 3 2; }
 .trace-cursor { stroke: #916511; stroke-width: 1.5; stroke-dasharray: 4 3; }
 .trace-axis { display: flex; justify-content: space-between; font: 500 10px var(--mono); color: var(--muted); }
 .replay-status {
@@ -197,7 +199,7 @@ meter::-moz-meter-bar { background: var(--signal); }
 .result-card.alternate { border-left-color: #326989; box-shadow: -2px 0 var(--ink); }
 .result-card h2 { font: 700 12px var(--mono); letter-spacing: 0; }
 .result-card h2 span { color: var(--muted); font-weight: 500; margin-left: 6px; }
-.result-card dl { margin: 9px 0 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.result-card dl { margin: 9px 0 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); gap: 10px 8px; }
 .result-card dt { font: 500 10px var(--mono); text-transform: uppercase; color: var(--muted); }
 .result-card dd { font: 700 clamp(12px, 1.6vw, 19px) var(--mono); margin: 4px 0 0; }
 

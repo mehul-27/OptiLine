@@ -55,6 +55,61 @@ test("Silverstone road-load runs match Python and use throttle at a steady cap",
   assert.ok(steadyThrottle(fast) > steadyThrottle(lowDrag), "lower drag needs less throttle at the same speed");
 });
 
+test("Silverstone combined-grip runs match Python snapshots through lap completion", async () => {
+  const comparisons = fixture.golden.dynamicGripByMu;
+  assert.ok(comparisons, "Python exported combined-grip references");
+  let observedHighGripBraking = false;
+  for (const mu of [0.55, 1]) {
+    const reference = comparisons[String(mu)];
+    assert.ok(reference, `Python reference for μ=${mu}`);
+    const [run] = await simulateBaselineCaps(
+      fixture,
+      [fixture.dynamicVehicle.maxSpeedMps, fixture.dynamicVehicle.maxSpeedMps],
+      () => {},
+      [reference.setupId, reference.setupId],
+      [mu, mu],
+    );
+
+    assert.equal(run.gripMu, mu);
+    assert.equal(run.outcome, reference.termination, `μ=${mu} outcome`);
+    assert.equal(reference.termination, "lap_complete");
+    close(run.lapTime, reference.lapTimeS, 0.001, `μ=${mu} lap time`);
+    assert.equal(run.frames.length - 1, reference.steps, `μ=${mu} step count`);
+
+    for (const sample of reference.snapshots) {
+      const frame = run.frames[sample.step];
+      assert.ok(frame, `μ=${mu}, step ${sample.step} replay frame exists`);
+      const label = `μ=${mu}, step ${sample.step}`;
+      close(frame[0], sample.elapsedS, 1e-9, `${label} clock`);
+      close(frame[1], sample.state.x, 0.01, `${label} x`);
+      close(frame[2], sample.state.y, 0.01, `${label} y`);
+      close(frame[3], sample.state.heading, 0.0001, `${label} heading`);
+      close(frame[4], sample.state.speed, 0.005, `${label} speed`);
+      close(frame[5], Math.max(sample.normalizedAction[1], 0), 0.002, `${label} throttle`);
+      close(frame[6], Math.max(-sample.normalizedAction[1], 0), 0.002, `${label} brake`);
+      close(frame[7], sample.progressM, 0.01, `${label} progress`);
+      close(
+        frame[8],
+        sample.tyreUtilization,
+        0.000002,
+        `${label} peak axle utilization`,
+      );
+    }
+
+    const terminal = reference.snapshots.find((sample) => sample.termination !== null);
+    assert.ok(terminal, `μ=${mu} has terminal outcome sample`);
+    assert.equal(terminal.termination, reference.termination);
+    assert.equal(terminal.crossing, "forward");
+    assert.equal(run.frames.at(-1)[0], terminal.elapsedS);
+    observedHighGripBraking ||= reference.snapshots.some((sample) => (
+      sample.normalizedAction[1] <= -0.05
+      && sample.normalizedAction[0] !== 0
+      && sample.tyreUtilization >= 0.95
+    ));
+  }
+  assert.ok(observedHighGripBraking, "at least one lap samples combined braking near the grip limit");
+});
+
 test("legacy fixtures retain the zero-road-load benchmark", async () => {
   const { setups, ...legacyFixture } = fixture;
   const [slow, fast] = await simulateBaselineCaps(legacyFixture, [12, 32], () => {});

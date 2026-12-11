@@ -35,13 +35,23 @@ class RoadLoadConfig(BaseModel):
             raise ValueError(f"unsupported road-load schemaVersion: {self.schema_version}")
         return self
 
-    def resistance_acceleration_mps2(self, speed_mps: float) -> float:
+    def resistance_acceleration_mps2(
+        self,
+        speed_mps: float,
+        *,
+        mass_kg: float | None = None,
+    ) -> float:
         """Return rolling plus aerodynamic resistance as forward deceleration."""
         if not math.isfinite(speed_mps) or speed_mps < 0.0:
             raise ValueError("speed_mps must be finite and non-negative")
+        reference_mass_kg = self.mass_kg if mass_kg is None else mass_kg
+        if not math.isfinite(reference_mass_kg) or reference_mass_kg <= 0.0:
+            raise ValueError("mass_kg must be finite and positive")
         if speed_mps == 0.0:
             return 0.0
-        rolling_force_n = self.rolling_resistance_coefficient * self.mass_kg * self.gravity_mps2
+        rolling_force_n = (
+            self.rolling_resistance_coefficient * reference_mass_kg * self.gravity_mps2
+        )
         drag_force_n = (
             0.5
             * self.air_density_kg_m3
@@ -50,7 +60,7 @@ class RoadLoadConfig(BaseModel):
             * speed_mps
             * speed_mps
         )
-        return (rolling_force_n + drag_force_n) / self.mass_kg
+        return (rolling_force_n + drag_force_n) / reference_mass_kg
 
 
 def load_road_load_presets() -> tuple[int, dict[str, RoadLoadConfig], dict[str, Any]]:

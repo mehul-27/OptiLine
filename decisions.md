@@ -125,3 +125,11 @@ The named-circuit benchmark decisions below describe the original hand-drawn fix
 
 - **Add drag and rolling resistance to the live sandbox vehicle and compensate for them in the controller.** This makes steady-speed throttle a consequence of the simulation, and preserves the saved zero-road-load benchmarks.
 - **Compare standard and low drag at the same speed cap.** The presets isolate aerodynamic drag from the other vehicle settings. Their coefficients are illustrative, with tyre grip and downforce calibration to follow.
+
+## Combined braking and cornering grip
+
+- **Limit each axle’s combined tyre force with a friction circle.** Static axle loads and illustrative grip values let us verify the braking and cornering trade-off before fitting tyre-specific slip curves. [Gäfvert & Svendenius, *Vehicle System Dynamics*, 2005](https://doi.org/10.1080/00423110412331282896) · [Pacejka & Bakker, *Vehicle System Dynamics*, 1992](https://doi.org/10.1080/00423119208969994)
+- **Use a grip-aware speed profile on the existing Silverstone path.** A fixed path isolates setup effects, and the acceleration and braking passes account for the grip already needed to turn. [Brayshaw & Harrison, *Journal of Automobile Engineering*, 2005](https://doi.org/10.1243/095440705X11211)
+- **Use pure pursuit steering and plan within 40% of the nominal grip envelope.** The old steering controller ran wide at the first fast corner. The new lookahead and conservative speed targets let both settings complete the test lap.
+- **Check browser runs against the Python reference and compare telemetry along the lap.** Pose and finish agreement establish parity. Speed, pedal commands, and peak axle grip let us inspect where the setup changes the lap. [Dal Bianco et al., *Journal of Automobile Engineering*, 2018](https://doi.org/10.1177/0954407017728158)
+- **Compare μ 0.55 and μ 1.00 at Silverstone with a 32 m/s cap, standard drag, and seed `230000`.** Both finished in 314.497 s and 246.967 s respectively. Peak axle grip under braking was 100.0% and 88.2%.

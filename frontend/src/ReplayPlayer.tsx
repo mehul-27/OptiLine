@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { usePlayback } from "./usePlayback";
 
 type Point = [number, number];
-export type Frame = [time: number, x: number, y: number, heading: number, speed: number, throttle: number, brake: number, progress: number];
+export type Frame = [time: number, x: number, y: number, heading: number, speed: number, throttle: number, brake: number, progress: number, tyreUtilization?: number];
 export type Run = {
   label: string;
   outcome: string;
@@ -42,7 +42,7 @@ function getFrame(frames: Frame[], dt: number, time: number): Frame {
   const headingDelta = Math.atan2(Math.sin(after[3] - before[3]), Math.cos(after[3] - before[3]));
   return [
     time, lerp(before[1], after[1]), lerp(before[2], after[2]), before[3] + headingDelta * mix,
-    lerp(before[4], after[4]), after[5], after[6], lerp(before[7], after[7]),
+    lerp(before[4], after[4]), after[5], after[6], lerp(before[7], after[7]), after[8],
   ];
 }
 
@@ -135,33 +135,38 @@ function SpeedTrace({ run, time, duration }: { run: Run; time: number; duration:
   );
 }
 
-function PedalTrace({ frames, time, duration }: { frames: Frame[]; time: number; duration: number }) {
-  const paths = useMemo(() => [5, 6].map((channel) => {
+function CommandTrace({ frames, time, duration }: { frames: Frame[]; time: number; duration: number }) {
+  const hasGrip = frames.at(-1)?.[8] !== undefined;
+  const paths = useMemo(() => (hasGrip ? [5, 6, 8] : [5, 6]).map((channel) => {
     const x = (t: number) => (t / duration) * 336 + 6;
     const y = (value: number) => 105 - value * 94;
     let path = `M 6 ${y(frames[1]?.[channel] ?? 0)}`;
     for (let i = 1; i < frames.length; i += 1) {
       path += ` H ${x(frames[i][0]).toFixed(2)}`;
       if (i + 1 < frames.length && frames[i + 1][channel] !== frames[i][channel]) {
-        path += ` V ${y(frames[i + 1][channel]).toFixed(2)}`;
+        path += ` V ${y(frames[i + 1][channel] ?? 0).toFixed(2)}`;
       }
     }
     return path;
-  }), [frames, duration]);
+  }), [frames, duration, hasGrip]);
   return (
-    <div className="trace">
-      <svg viewBox="0 0 348 112" role="img" aria-label="Recorded accelerator and brake commands with replay cursor">
-        {[11, 58, 105].map((y) => <line key={y} x1="6" x2="342" y1={y} y2={y} className="trace-grid" />)}
-        <path d={paths[0]} className="trace-throttle" vectorEffect="non-scaling-stroke" />
-        <path d={paths[1]} className="trace-brake" vectorEffect="non-scaling-stroke" />
-        <line x1={6 + 336 * time / duration} x2={6 + 336 * time / duration} y1="8" y2="107" className="trace-cursor" />
-      </svg>
-      <div className="trace-axis"><span>0:00</span><span>{clock(duration / 2)}</span><span>{clock(duration)}</span></div>
-    </div>
+    <>
+      <div className="telemetry-title">{hasGrip ? "Pedal commands & tyre grip" : "Pedal commands"} <span>0–100%</span></div>
+      <div className="trace">
+        <svg viewBox="0 0 348 112" role="img" aria-label={hasGrip ? "Accelerator, brake, and peak axle grip with replay cursor" : "Recorded accelerator and brake commands with replay cursor"}>
+          {[11, 58, 105].map((y) => <line key={y} x1="6" x2="342" y1={y} y2={y} className="trace-grid" />)}
+          <path d={paths[0]} className="trace-throttle" vectorEffect="non-scaling-stroke" />
+          <path d={paths[1]} className="trace-brake" vectorEffect="non-scaling-stroke" />
+          {hasGrip && <path d={paths[2]} className="trace-grip" vectorEffect="non-scaling-stroke" />}
+          <line x1={6 + 336 * time / duration} x2={6 + 336 * time / duration} y1="8" y2="107" className="trace-cursor" />
+        </svg>
+        <div className="trace-axis"><span>0:00</span><span>{clock(duration / 2)}</span><span>{clock(duration)}</span></div>
+      </div>
+    </>
   );
 }
 
-function Pedal({ label, value, kind }: { label: string; value: number; kind: "throttle" | "brake" }) {
+function SignalMeter({ label, value, kind }: { label: string; value: number; kind: "throttle" | "brake" | "grip" }) {
   const percentage = Math.round(value * 100);
   return (
     <div className={`pedal ${kind}`}>
@@ -223,14 +228,14 @@ export function ReplayPlayer({ replay, run, comparison }: { replay: Replay; run:
               <div><span>Distance</span><strong>{distance.toFixed(2)} <small>km</small></strong></div>
             </div>
             <div className="pedals">
-              <Pedal label="Accelerator" value={frame[5]} kind="throttle" />
-              <Pedal label="Brake" value={frame[6]} kind="brake" />
+              <SignalMeter label="Accelerator" value={frame[5]} kind="throttle" />
+              <SignalMeter label="Brake" value={frame[6]} kind="brake" />
+              {frame[8] !== undefined && <SignalMeter label="Peak axle grip used" value={frame[8]} kind="grip" />}
             </div>
             {coastingAtCap && <p className="pedal-note">At the speed cap · zero pedal input</p>}
             {holdingCap && <p className="pedal-note">Holding the speed cap with throttle</p>}
             <SpeedTrace run={activeRun} time={time} duration={duration} />
-            <div className="telemetry-title">Pedal commands <span>0–100%</span></div>
-            <PedalTrace frames={activeRun.frames} time={time} duration={duration} />
+            <CommandTrace frames={activeRun.frames} time={time} duration={duration} />
             <div className="replay-status" role="status">
               <span>{finished ? outcome : playing ? "Playing" : time === 0 ? "Ready" : "Paused"}</span>
               {finished && activeRun.lapTime !== null && <strong>{activeRun.lapTime.toFixed(3)} s</strong>}

@@ -54,11 +54,11 @@ Each frame records the pose and speed at its timestamp. The pedal values show th
 
 ## Live Silverstone sandbox
 
-Choose **Live sandbox** in the viewer, set the speed cap and drag preset for each run, then select **Run comparison**. A browser worker runs the centreline controller twice from the same seed-`230000` start. Set the same cap for both runs to isolate the drag change. Compare lap times, peak speeds, mean throttle at the cap, and time spent braking at 5% command or higher. Both cars share the replay timeline.
+Choose **Live sandbox** in the viewer, set the speed cap, drag preset, and tyre grip for each run, then select **Run comparison**. A browser worker drives both cars from the same seed-`230000` start. Keep two settings fixed to isolate changes in the third. Use the shared replay timeline to inspect speed, pedal commands, and peak axle grip use, which shows the larger of the front and rear percentages at each sample.
 
-The sandbox uses the kinematic bicycle with a 0.1 s timestep and an illustrative road-load model. Aerodynamic drag rises with the square of speed and rolling resistance applies while the car moves. The centreline controller adds throttle to offset those losses. Both presets share the same mass, frontal area, rolling resistance, and cornering limits. [Drag equation](https://www1.grc.nasa.gov/beginners-guide-to-aeronautics/drag-equation/)
+The sandbox uses a dynamic bicycle with static axle loads, an illustrative friction coefficient, and the existing drag and rolling resistance. A friction circle caps each axle’s combined longitudinal and lateral force. The speed planner adjusts its cornering and braking targets for each grip setting. The comparison reports lap time, peak speed, time spent braking, at-cap throttle, and grip use.
 
-Python supplies the circuit geometry and reference laps. Run `npm test` from `frontend` to check poses, progress, lap times, steady-speed throttle, and terminal events against the reference data. To regenerate the inputs and reference results, run from `backend`:
+Python supplies the circuit geometry and reference laps. The frontend tests check poses, progress, lap times, pedal commands, grip use, and terminal events against the Python reference data. To regenerate the inputs and reference results, run `uv` from `backend`.
 
 ```bash
 uv run --locked python scripts/export_browser_sandbox.py

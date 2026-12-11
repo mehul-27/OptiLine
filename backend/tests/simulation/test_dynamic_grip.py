@@ -1,0 +1,192 @@
+from __future__ import annotations
+
+import math
+
+import pytest
+
+from optiline.core.simulation.dynamic import (
+    run_dynamic_steps,
+    step_dynamic_bicycle,
+    tyre_utilization,
+)
+from optiline.core.vehicle.dynamic_config import DynamicSimulationConfig, DynamicVehicleConfig
+from optiline.core.vehicle.dynamic_state import DynamicVehicleState
+from optiline.core.vehicle.road_load import RoadLoadConfig
+from optiline.core.vehicle.state import VehicleControl
+from optiline.core.vehicle.tyre_grip import TyreGripConfig
+
+
+def vehicle() -> DynamicVehicleConfig:
+    return DynamicVehicleConfig(
+        schema_version=1,
+        name="grip test vehicle",
+        model_type="dynamic_single_track",
+        mass_kg=800.0,
+        yaw_inertia_kg_m2=900.0,
+        front_axle_distance_m=1.1,
+        rear_axle_distance_m=1.4,
+        front_cornering_stiffness_n_per_rad=60_000.0,
+        rear_cornering_stiffness_n_per_rad=60_000.0,
+        max_steering_angle_rad=0.55,
+        max_acceleration_mps2=3.0,
+        max_braking_mps2=6.0,
+        max_speed_mps=32.0,
+        low_speed_transition_start_mps=2.0,
+        low_speed_transition_end_mps=4.0,
+    )
+
+
+def grip(mu: float = 0.5) -> TyreGripConfig:
+    return TyreGripConfig(
+        schema_version=1,
+        mu=mu,
+        gravity_mps2=9.81,
+        front_static_load_fraction=0.55,
+    )
+
+
+def sim(dt_s: float = 0.1) -> DynamicSimulationConfig:
+    return DynamicSimulationConfig(dt_s=dt_s, integration_method="rk4")
+
+
+def state(
+    *, v_x: float = 15.0, v_y: float = 0.0, yaw_rate: float = 0.0,
+) -> DynamicVehicleState:
+    return DynamicVehicleState(
+        x_m=0.0,
+        y_m=0.0,
+        heading_rad=0.0,
+        v_x_mps=v_x,
+        v_y_mps=v_y,
+        yaw_rate_radps=yaw_rate,
+    )
+
+
+def control(*, steering: float = 0.0, acceleration: float = 0.0) -> VehicleControl:
+    return VehicleControl(
+        steering_angle_rad=steering,
+        longitudinal_acceleration_mps2=acceleration,
+    )
+
+
+def test_pure_braking_is_bounded_by_total_friction_capacity() -> None:
+    config = vehicle()
+    parameters = grip(0.5)
+    initial = state(v_x=15.0)
+    final = step_dynamic_bicycle(
+        initial,
+        control(acceleration=-6.0),
+        config,
+        sim(),
+        tyre_grip=parameters,
+    )
+
+    assert final.v_x_mps == pytest.approx(15.0 - 0.5 * 9.81 * 0.1, abs=2e-5)
+    assert final.v_x_mps >= 0.0
+    assert final.v_y_mps == pytest.approx(0.0, abs=1e-10)
+
+
+def test_combined_braking_and_cornering_respects_each_axle_circle() -> None:
+    config = vehicle()
+    parameters = grip(0.5)
+    initial = state(v_x=15.0, v_y=0.25, yaw_rate=0.12)
+    command = control(steering=0.18, acceleration=-6.0)
+
+    front, rear = tyre_utilization(initial, command, config, parameters)
+    final = step_dynamic_bicycle(
+        initial, command, config, sim(), tyre_grip=parameters
+    )
+
+    assert 0.0 < front <= 1.0 + 1e-12
+    assert 0.0 < rear <= 1.0 + 1e-12
+    assert math.isfinite(final.v_x_mps)
+    assert math.isfinite(final.v_y_mps)
+    assert math.isfinite(final.yaw_rate_radps)
+
+
+def test_steady_cornering_forces_saturate_at_lower_grip() -> None:
+    config = vehicle()
+    initial = state(v_x=20.0)
+    command = control(steering=0.03)
+    low_front, low_rear = tyre_utilization(initial, command, config, grip(0.35))
+    high_front, high_rear = tyre_utilization(initial, command, config, grip(1.0))
+
+    assert low_front == pytest.approx(1.0)
+    assert low_rear == pytest.approx(0.0)
+    assert high_front < low_front
+    assert high_rear == pytest.approx(0.0)
+
+
+def test_grip_step_is_deterministic_and_uses_configured_outer_step() -> None:
+    config = vehicle()
+    initial = state(v_x=12.0, v_y=0.1, yaw_rate=0.05)
+    command = control(steering=0.12, acceleration=-2.0)
+    parameters = grip(0.7)
+    first = step_dynamic_bicycle(
+        initial, command, config, sim(0.1), tyre_grip=parameters
+    )
+    second = step_dynamic_bicycle(
+        initial, command, config, sim(0.1), tyre_grip=parameters
+    )
+
+    assert first == second
+
+
+def test_road_load_coast_and_braking_never_reverse_vehicle() -> None:
+    config = vehicle()
+    parameters = grip(0.65)
+    road_load = RoadLoadConfig(
+        schema_version=1,
+        mass_kg=config.mass_kg,
+        gravity_mps2=9.81,
+        air_density_kg_m3=1.225,
+        drag_coefficient=0.8,
+        frontal_area_m2=2.0,
+        rolling_resistance_coefficient=0.02,
+    )
+
+    for longitudinal_acceleration in (0.0, -6.0):
+        states = run_dynamic_steps(
+            state(v_x=1.0),
+            [control(acceleration=longitudinal_acceleration)] * 100,
+            config,
+            sim(0.1),
+            tyre_grip=parameters,
+            road_load=road_load,
+        )
+        assert all(0.0 <= item.v_x_mps <= config.max_speed_mps for item in states)
+        assert all(
+            math.isfinite(item.v_y_mps) and math.isfinite(item.yaw_rate_radps)
+            for item in states
+        )
+
+    controls = [control()] * 20
+    loaded = run_dynamic_steps(
+        state(v_x=20.0),
+        controls,
+        config,
+        sim(0.1),
+        tyre_grip=parameters,
+        road_load=road_load,
+    )[-1]
+    unloaded = run_dynamic_steps(
+        state(v_x=20.0),
+        controls,
+        config,
+        sim(0.1),
+        tyre_grip=parameters,
+    )[-1]
+    assert loaded.v_x_mps < unloaded.v_x_mps
+
+
+def test_omitted_or_explicit_none_grip_preserves_legacy_step_exactly() -> None:
+    config = vehicle()
+    initial = state(v_x=14.0, v_y=0.12, yaw_rate=0.08)
+    command = control(steering=0.09, acceleration=-1.5)
+    simulation = sim(0.05)
+
+    omitted = step_dynamic_bicycle(initial, command, config, simulation)
+    explicit_none = step_dynamic_bicycle(
+        initial, command, config, simulation, tyre_grip=None
+    )
+    assert omitted == explicit_none
