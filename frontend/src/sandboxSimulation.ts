@@ -11,9 +11,13 @@ export type ReplayFrame = [
 import { axleNormalLoads, axleUtilization, blendState, dynamicGripStep, lowSpeedBlend, staticGripLateralAccel, wheelGripCapacityN, wheelNormalLoads, wheelUtilization, wheelbaseM, type DownforceConfig, type DoubleTrackConfig, type DynamicState, type GripConfig, type WheelValues } from "./sandboxDynamics.ts";
 import { advancePowertrain, validatePowertrainConfig, type GearSetupId, type PowertrainConfig, type PowertrainState } from "./sandboxPowertrain.ts";
 import type { CornerMemory, DriverTuning } from "./driverTraining.ts";
+import { adaptivePathCurvature } from "./adaptiveCurvature.ts";
+import { buildWheelSpeedProfile } from "./wheelPlanner.ts";
 import type { LineStrategy } from "./lineStrategies.ts";
 
 export interface SandboxFixture {
+  /** Legacy is retained for historical Python snapshots and controlled comparisons. */
+  planner?: "adaptive" | "legacy";
   schemaVersion: 1;
   trackId: string;
   seed: number;
@@ -184,13 +188,8 @@ function round(value: number, digits: number): number {
   return Math.round(value * factor) / factor;
 }
 
-function buildSpeedProfile(fixture: SandboxFixture, speedCap: number, gripMu?: number, roadLoad?: RoadLoadConfig, downforce?: DownforceConfig, dynamicVehicle = fixture.dynamicVehicle, gripConfig = fixture.gripConfig, plannerReserveFraction = fixture.gripPlannerReserveFraction, cornerMemory: CornerMemory = []): number[] {
-  const samples = fixture.baselinePath.samples;
-  const count = samples.length - 1;
-  const length = samples[count].s;
-  const distances = samples.slice(0, count).map((sample, index) => samples[index + 1].s - sample.s);
-  const reserve = gripMu === undefined ? 1 : plannerReserveFraction ?? 0.4;
-  function localGripScale(distanceM: number): number {
+function cornerGripScale(cornerMemory: CornerMemory, length: number) {
+  return function localGripScale(distanceM: number): number {
     return cornerMemory.reduce((scale, margin) => {
       const difference = Math.abs(distanceM - margin.centerM) % length;
       const distance = Math.min(difference, length - difference);
@@ -201,7 +200,16 @@ function buildSpeedProfile(fixture: SandboxFixture, speedCap: number, gripMu?: n
       if (candidate < 1) return Math.min(scale, candidate);
       return scale < 1 ? scale : Math.max(scale, candidate);
     }, 1);
-  }
+  };
+}
+
+function buildSpeedProfile(fixture: SandboxFixture, speedCap: number, gripMu?: number, roadLoad?: RoadLoadConfig, downforce?: DownforceConfig, dynamicVehicle = fixture.dynamicVehicle, gripConfig = fixture.gripConfig, plannerReserveFraction = fixture.gripPlannerReserveFraction, cornerMemory: CornerMemory = []): number[] {
+  const samples = fixture.baselinePath.samples;
+  const count = samples.length - 1;
+  const length = samples[count].s;
+  const distances = samples.slice(0, count).map((sample, index) => samples[index + 1].s - sample.s);
+  const reserve = gripMu === undefined ? 1 : plannerReserveFraction ?? 0.4;
+  const localGripScale = cornerGripScale(cornerMemory, length);
   const gripLimitAtSpeed = (speed: number, distanceM: number) => {
     const localReserve = reserve * localGripScale(distanceM);
     if (gripMu === undefined || !gripConfig) return LATERAL_ACCELERATION_MPS2;
@@ -704,7 +712,30 @@ async function simulateRun(
     }
     return { ...margin, centerM: controlSamples[nearestIndex].s };
   }) : cornerMemory;
-  const pathSpeed = buildSpeedProfile(controlFixture, speedCap, gripMu, roadLoad, downforce, dynamicVehicle ?? selectedDynamicVehicle, gripConfig ?? selectedGripConfig, driverTuning?.gripUse ?? carPreset?.gripPlannerReserveFraction, controlCornerMemory);
+  const adaptive = Boolean(carPreset && doubleTrack && fixture.planner !== "legacy");
+  const reserveFraction = driverTuning?.gripUse ?? carPreset?.gripPlannerReserveFraction ?? fixture.gripPlannerReserveFraction ?? 0.4;
+  let pathSpeed: number[];
+  if (adaptive && dynamicVehicle && gripConfig && doubleTrack && gripMu !== undefined) {
+    const bends = adaptivePathCurvature(controlSamples);
+    pathSpeed = buildWheelSpeedProfile({
+      samples: controlSamples.map((sample, i) => ({ ...sample, curvature: bends[i] })),
+      speedCapMps: speedCap, vehicle: dynamicVehicle, grip: gripConfig, mu: gripMu,
+      doubleTrack, downforce, reserveFraction,
+      localSpeedScale: cornerGripScale(controlCornerMemory, pathS[pathS.length - 1]),
+      roadLoadAcceleration: speed => roadLoadAcceleration(speed, roadLoad, dynamicVehicle.massKg),
+      availableAcceleration: powertrain && gearSetupId ? speed => {
+        // Predict the gear reached while accelerating through the shift points.
+        let gear = 1;
+        for (;;) {
+          const next = advancePowertrain({ gear }, speed, 0, dynamicVehicle, powertrain, gearSetupId);
+          if (next.state.gear <= gear) return next.sample.availableAccelerationMps2;
+          gear = next.state.gear;
+        }
+      } : undefined,
+    });
+  } else {
+    pathSpeed = buildSpeedProfile(controlFixture, speedCap, gripMu, roadLoad, downforce, dynamicVehicle ?? selectedDynamicVehicle, gripConfig ?? selectedGripConfig, reserveFraction, controlCornerMemory);
+  }
   const vehicle = fixture.vehicle;
   if (gripMu !== undefined && (!dynamicVehicle || !gripConfig || !(gripMu > 0))) {
     throw new Error("Grip simulation requires dynamicVehicle and gripConfig fixture data, plus a positive μ");
@@ -762,9 +793,25 @@ async function simulateRun(
       controlSamples[controlSamples.length - 1].s,
     );
     let targetSpeed = interpolate(arcLength, pathS, pathSpeed);
+    let plannedAcceleration = 0;
     if (gripMu !== undefined) {
       const speedLookaheadM = driverTuning?.brakingPreviewM ?? carPreset?.speedPlannerLookaheadM ?? 20;
-      targetSpeed = Math.min(targetSpeed, interpolate(positiveModulo(arcLength + speedLookaheadM, controlSamples[controlSamples.length - 1].s), pathS, pathSpeed));
+      const speedAt = (ahead: number) => interpolate(positiveModulo(arcLength + ahead, pathS[pathS.length - 1]), pathS, pathSpeed);
+      if (adaptive) {
+        // Track the energy change over the upcoming control step. The backward
+        // pass already includes stopping distance. Preview adds a speed-dependent
+        // lead for braking only, so it cannot trigger throttle before the apex.
+        const vx = state.vx ?? state.speed;
+        const step = Math.max(1, vx * fixture.dtS);
+        // A quarter of the preview at vehicle maximum, reducing with speed.
+        // A user-selected speed limiter must not change the driver's response.
+        const lead = 0.25 * speedLookaheadM * vx / maximumSpeedCap;
+        const ahead = speedAt(step);
+        plannedAcceleration = (ahead ** 2 - targetSpeed ** 2) / (2 * step);
+        targetSpeed = Math.min(targetSpeed, speedAt(lead));
+      } else {
+        targetSpeed = Math.min(targetSpeed, speedAt(speedLookaheadM));
+      }
     }
     const [offset, headingError, upcomingCurvature] = gripMu === undefined
       ? observationFeatures(fixture, state, projection, cumulative, trackLength, curvature)
@@ -779,8 +826,7 @@ async function simulateRun(
     let steering: number;
     let commandedAcceleration: number;
     if (gripEnabled) {
-      // Mirror the tuned dynamic-only pure-pursuit controller; target selection
-      // uses projected track arc, while replay pedal channels remain hardware-normalized.
+      // Both planners use the same pure-pursuit steering and pedal normalization.
       const lookahead = Math.max(6, (driverTuning?.steeringPreviewS ?? carPreset?.steeringLookaheadTimeS ?? 1.4) * dynamicState.vx);
       const target = pointAtArcLength(controlProjection.s + lookahead, controlPoints, controlCumulative, controlLength);
       const dx = target[0] - dynamicState.x;
@@ -797,7 +843,7 @@ async function simulateRun(
         Math.atan(wheelbase * curvatureCommand) + understeer * curvatureCommand * dynamicState.vx ** 2,
       ));
       steeringAction = steering / dynamicVehicle.maxSteeringAngleRad;
-      const acceleration = SPEED_GAIN_PER_S * (targetSpeed - dynamicState.vx)
+      const acceleration = plannedAcceleration + SPEED_GAIN_PER_S * (targetSpeed - dynamicState.vx)
         + roadLoadAcceleration(targetSpeed, roadLoad, dynamicVehicle.massKg);
       const accelLimit = acceleration >= 0
         ? dynamicVehicle.maxAccelerationMps2

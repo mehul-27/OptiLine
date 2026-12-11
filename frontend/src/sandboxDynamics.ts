@@ -205,6 +205,30 @@ function computeTireForces(
   };
 }
 
+/** Shared quasi-static load transfer for predicted and measured body forces. */
+export function transferredWheelLoads(
+  frontBase: number, rearBase: number, preliminaryFx: number, preliminaryFy: number,
+  vehicle: DynamicVehicleConfig, grip: GripConfig, doubleTrack: DoubleTrackConfig,
+): WheelValues {
+  const wheelbase = wheelbaseM(vehicle);
+  const mass = vehicle.massKg;
+  const transferXRaw = preliminaryFx * (grip.centerOfGravityHeightM ?? 0) / wheelbase;
+  const transferX = clamp(transferXRaw, -rearBase, frontBase);
+  const loadedFrontBase = frontBase - transferX;
+  const loadedRearBase = rearBase + transferX;
+  const lateralMoment = mass * (preliminaryFy / mass) * (grip.centerOfGravityHeightM ?? 0);
+  const transferFrontRaw = doubleTrack.frontRollDistribution * lateralMoment / doubleTrack.frontTrackWidthM;
+  const transferRearRaw = (1 - doubleTrack.frontRollDistribution) * lateralMoment / doubleTrack.rearTrackWidthM;
+  const transferFront = clamp(transferFrontRaw, -loadedFrontBase / 2, loadedFrontBase / 2);
+  const transferRear = clamp(transferRearRaw, -loadedRearBase / 2, loadedRearBase / 2);
+  return [
+    loadedFrontBase / 2 - transferFront,
+    loadedFrontBase / 2 + transferFront,
+    loadedRearBase / 2 - transferRear,
+    loadedRearBase / 2 + transferRear,
+  ];
+}
+
 function computeFourWheelForces(
   state: DynamicState,
   control: DynamicControl,
@@ -276,21 +300,7 @@ function computeFourWheelForces(
   const preliminary = tireBodyForces(preliminaryLoads);
   const preliminaryFx = preliminary.fx.reduce((sum, value) => sum + value, 0);
   const preliminaryFy = preliminary.fy.reduce((sum, value) => sum + value, 0);
-  const transferXRaw = preliminaryFx * (grip.centerOfGravityHeightM ?? 0) / wheelbase;
-  const transferX = clamp(transferXRaw, -rearBase, frontBase);
-  const loadedFrontBase = frontBase - transferX;
-  const loadedRearBase = rearBase + transferX;
-  const lateralMoment = mass * (preliminaryFy / mass) * (grip.centerOfGravityHeightM ?? 0);
-  const transferFrontRaw = doubleTrack.frontRollDistribution * lateralMoment / doubleTrack.frontTrackWidthM;
-  const transferRearRaw = (1 - doubleTrack.frontRollDistribution) * lateralMoment / doubleTrack.rearTrackWidthM;
-  const transferFront = clamp(transferFrontRaw, -loadedFrontBase / 2, loadedFrontBase / 2);
-  const transferRear = clamp(transferRearRaw, -loadedRearBase / 2, loadedRearBase / 2);
-  const wheelLoadsN: WheelValues = [
-    loadedFrontBase / 2 - transferFront,
-    loadedFrontBase / 2 + transferFront,
-    loadedRearBase / 2 - transferRear,
-    loadedRearBase / 2 + transferRear,
-  ];
+  const wheelLoadsN = transferredWheelLoads(frontBase, rearBase, preliminaryFx, preliminaryFy, vehicle, grip, doubleTrack);
   const actual = tireBodyForces(wheelLoadsN);
   const fx = actual.fx.reduce((sum, value) => sum + value, 0);
   const fy = actual.fy.reduce((sum, value) => sum + value, 0);

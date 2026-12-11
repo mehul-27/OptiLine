@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { deltaAtSharedDistance, firstPassages } from "../src/lapDelta.ts";
+import { formatLapTime } from "../src/speed.ts";
+
+test("formats lap result times as minutes, seconds and milliseconds", () => {
+  assert.equal(formatLapTime(86.72), "1:26.720");
+  assert.equal(formatLapTime(9.007), "0:09.007");
+  assert.equal(formatLapTime(59.9996), "1:00.000");
+  assert.equal(formatLapTime(120.125), "2:00.125");
+});
 
 function trace(points) {
   return firstPassages(points.map(([time, distance]) => [time, 0, 0, 0, 0, 0, 0, distance]));

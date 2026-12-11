@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { usePlayback } from "./usePlayback";
 import { RacingLineMap } from "./RacingLineMap";
-import { formatSpeed } from "./speed";
+import { formatLapTime, formatSpeed } from "./speed";
 import { deltaAtSharedDistance, firstPassages, passageTime } from "./lapDelta";
 import { wheelGripCapacityN, type GripConfig } from "./sandboxDynamics";
 import type { ReplayFrame, SandboxRun } from "./sandboxSimulation";
@@ -261,7 +261,7 @@ export function ReplayPlayer({ replay, run, comparison, compact = false }: {
             </>}
             <div className="replay-status" role="status">
               <span>{finished ? outcome : playing ? "Playing" : time === 0 ? "Ready" : "Paused"}</span>
-              {finished && activeRun.lapTime !== null && <strong>{activeRun.lapTime.toFixed(3)} s</strong>}
+              {finished && activeRun.lapTime !== null && <strong>{formatLapTime(activeRun.lapTime)}</strong>}
             </div>
           </div>
         </section>

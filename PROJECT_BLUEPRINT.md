@@ -253,14 +253,14 @@ The RL environment must use the same simulation model as validation and optimisa
 
 Use the Miata and RB19 as the first two validation cases. Each new class brings a reference preset and a validation report. Keep driver preferences portable across classes and learn corner corrections separately for each car, circuit and line.
 
-1. **Track geometry.** Estimate curvature over adaptive distances in metres. Verify known radii on the circle and oval, then inspect tight turns and linked bends on mapped circuits.
-2. **Wheel grip prediction.** Share load transfer, combined tyre limits and driven-wheel allocation between planning and simulation. Test both low-aero and high-downforce cases.
-3. **Braking and corner speed.** Compute braking points from speed, available forces and the path ahead. Let drivers choose a safety margin and evaluate entry, minimum and exit speeds.
+1. **Track geometry (browser speed planner implemented).** Estimate curvature over adaptive distances in metres. Verify known radii on the circle and oval, then inspect tight turns and linked bends on mapped circuits.
+2. **Wheel grip prediction (browser implemented).** Share load transfer, combined tyre limits and driven-wheel allocation between planning and simulation. Test both low-aero and high-downforce cases.
+3. **Braking and corner speed (browser implemented).** Compute braking points from speed, available forces and the path ahead. Let drivers choose a safety margin and evaluate entry, minimum and exit speeds.
 4. **Line optimization.** Search entry, apex and exit positions per corner and score linked turns together. Account for vehicle width when checking clearances.
 5. **Tyres and controls.** Add nonlinear slip, wheel rotation, brake bias and actuator response. Configure front, rear or all-wheel drive and available driver aids per vehicle.
 6. **Class-specific systems.** Add suspension response and aero maps where data supports them. Enable hybrid deployment and DRS only on equipped cars. Model fuel and tyre state for longer sessions.
 
-For each change, compare reproducible skidpad, acceleration, braking and corner-exit cases for both reference cars. Check sensitivity to ballast, tyre grip and applicable setup controls. Preserve Python/browser parity for shared models. Validate against independent measurements and report uncertainty.
+Port the adaptive controller to the Python benchmark and compare traces before replacing historical parity fixtures. For each change, compare reproducible skidpad, acceleration, braking and corner-exit cases for both reference cars. Check sensitivity to ballast, tyre grip and applicable setup controls. Preserve Python/browser parity for shared models. Validate against independent measurements and report uncertainty.
 
 #### Replay vehicles
 

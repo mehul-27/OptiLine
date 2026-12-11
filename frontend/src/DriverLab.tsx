@@ -3,6 +3,7 @@ import { useState } from "react";
 import { DRIVER_LIMITS, type CornerMemory, type DriverTrainingMode, type DriverTrialSummary, type DriverTuning, type DriverTuningKey } from "./driverTraining";
 import { DRIVER_NAME_LIMIT, type DriverProfile } from "./driverProfiles";
 import { isLineStrategy, LINE_STRATEGIES, type LineStrategy } from "./lineStrategies";
+import { formatLapTime } from "./speed";
 
 type DriverCandidate = { settings: DriverTuning; cornerMemory: CornerMemory; lineStrategy: LineStrategy };
 
@@ -36,8 +37,8 @@ const settingInfo: {
   label: string;
   description: string;
 }[] = [
-  { key: "gripUse", label: "Tyre use", description: "Share of tyre grip the driver plans to use. A higher target can carry more speed into corners." },
-  { key: "brakingPreviewM", label: "Brake preview", description: "How far ahead it checks for a corner before braking." },
+  { key: "gripUse", label: "Tyre use", description: "Target share of cornering grip, limited by individual tyres. A higher target can carry more speed into corners." },
+  { key: "brakingPreviewM", label: "Brake preview", description: "More preview adds an earlier safety margin. Braking distance adapts to speed and available grip." },
   { key: "steeringPreviewS", label: "Steering preview", description: "How far ahead it aims when steering toward the path." },
 ];
 
@@ -53,7 +54,7 @@ function valueLabel(key: DriverTuningKey, value: number) {
 }
 
 function outcomeLabel(trial: DriverTrialSummary) {
-  if (trial.completedLap && trial.lapTimeS !== null) return `${trial.lapTimeS.toFixed(3)} s`;
+  if (trial.completedLap && trial.lapTimeS !== null) return formatLapTime(trial.lapTimeS);
   if (trial.outcome === "off_track") return `Off track · ${(trial.progressM / 1000).toFixed(2)} km`;
   return "Lap incomplete";
 }

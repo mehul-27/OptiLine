@@ -10,6 +10,9 @@ const fixture = JSON.parse(
   readFileSync(new URL("../public/sandbox/silverstone.json", import.meta.url)),
 );
 
+// Historical comparisons exercise the exact controller used by the original snapshots.
+fixture.planner = "legacy";
+
 function close(actual, expected, tolerance, label) {
   assert.ok(Math.abs(actual - expected) <= tolerance, `${label}: ${actual} vs ${expected}`);
 }

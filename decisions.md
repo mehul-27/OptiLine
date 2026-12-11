@@ -231,3 +231,29 @@ The named-circuit benchmark decisions below describe the original hand-drawn fix
 
 - **Test shared physics on both the Miata and RB19.** Their different power, mass and aero expose assumptions that a single reference car could hide. The blueprint makes adaptive curvature, wheel grip prediction and braking the next steps.
 - **Draw the car recorded in each run.** Small top-down silhouettes retain the comparison colours and heading at every zoom. Their size is illustrative so the cars remain visible in the full-track view.
+
+## Adaptive browser speed planning
+
+- **Measure curvature on the chosen path.** Target 8–36 m either side, shrinking the window as heading changes. A three-sample median reduces sensitivity to isolated coordinate errors.
+- **Share wheel load transfer and load-sensitive grip with the driving model.** Predict steady yaw with equal lateral demand per tyre on each axle. Check individual combined forces so an inside tyre can limit pace even when axle grip remains.
+- **Plan braking backwards and acceleration forwards around the lap.** Include drag, gearing, drive split and equal wheel braking. Follow the planned change in kinetic energy and add a preview margin of up to 25% of the driver setting at maximum vehicle speed.
+- **Keep learned slowdowns effective at the wheel limit.** Apply corner memory to planned speed and constrain faster probes by the physical estimate. Retest older profiles because the controller has changed.
+- **Show laps as m:ss.sss.** Preserve raw seconds for calculations and gaps. Keep the legacy planner for Python snapshot comparisons while the adaptive controller runs in the browser.
+
+### Paired validation
+
+Run `npm run compare:planners` in `frontend`. Each entry is one deterministic centreline run with fresh memory, stock setup, standard drag, no ballast and the same driver settings for both planners.
+
+| Track | Driver and car | Legacy | Adaptive |
+|---|---|---:|---:|
+| Silverstone | Miata preset | 4:21.499 | 4:11.109 |
+| Silverstone | RB19 preset | 2:16.683 | 2:19.473 |
+| Silverstone | RB19 80%, 77 m, 1.06 s | Off at 340.5 m | 2:04.410 |
+| Monaco | Miata preset | 3:33.939 | 3:24.236 |
+| Monaco | RB19 preset | 2:08.249 | 2:02.836 |
+| Circle R50 | Miata preset | 0:24.581 | 0:24.571 |
+| Circle R50 | RB19 preset | 0:15.248 | 0:15.259 |
+| Oval 100×60 | Miata preset | 0:37.558 | 0:29.640 |
+| Oval 100×60 | RB19 preset | 0:24.026 | 0:18.535 |
+
+The Silverstone RB19 preset spent 39.8 s at ≥5% braking versus 24.8 s previously, despite peak speed increasing from 315.0 to 316.2 km/h. The 80% run completed without retraining. These tests check simulation behaviour only.

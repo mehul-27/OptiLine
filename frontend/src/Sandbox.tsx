@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ReplayPlayer, type Replay, type Run } from "./ReplayPlayer";
-import { formatSpeed } from "./speed";
+import { formatLapTime, formatSpeed } from "./speed";
 import { VehicleProfile, powerToWeight } from "./VehicleProfile";
 import { DriverLab } from "./DriverLab";
 import type { CornerMemory, DriverTrainingMode, DriverTrialSummary, DriverTuning } from "./driverTraining";
@@ -116,7 +116,7 @@ function metrics(run: Run) {
     ? 100 * atCap.reduce((sum, frame) => sum + frame[5], 0) / atCap.length
     : null;
   const result = run.lapTime !== null
-    ? `${run.lapTime.toFixed(3)}\u00a0s`
+    ? formatLapTime(run.lapTime)
     : run.outcome === "off_track" ? "Off track" : "Time limit";
   return { peakSpeedMps, peakDownforceN, brakeTime, capThrottle, gripLimitTime, peakGripUnderBraking, result, timeToTarget, shifts };
 }
