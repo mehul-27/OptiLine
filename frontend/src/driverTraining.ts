@@ -1,4 +1,5 @@
 import { deriveCornerWindows, simulateBaselineCaps, type SandboxFixture, type SandboxRun } from "./sandboxSimulation.ts";
+import { LINE_STRATEGIES, type LineStrategy } from "./lineStrategies.ts";
 
 export type DriverTuning = {
   /** Share of estimated tyre capacity used in the speed planner, from 0.25 to 0.8. */
@@ -34,6 +35,8 @@ export type DriverTrainingSetup = {
 
 type DriverTrial = {
   settings: DriverTuning;
+  lineStrategy: LineStrategy;
+  effectiveLineStrategy: LineStrategy;
   run: SandboxRun;
   completedLap: boolean;
   lapTimeS: number | null;
@@ -54,7 +57,11 @@ export type DriverTrainingProgress = {
   trial: DriverTrialSummary;
 };
 
-export type DriverTrainingMode = "tune" | "learn";
+export type DriverTrainingMode = "tune" | "learn" | "line";
+export type LineTrainingOptions = {
+  strategy: LineStrategy;
+  memories?: Partial<Record<LineStrategy, CornerMemory>>;
+};
 
 export function validateCornerMemory(memory: CornerMemory): CornerMemory {
   if (!Array.isArray(memory) || memory.length > 80) throw new Error("Corner memory must contain at most 80 learned corners");
@@ -98,10 +105,12 @@ function snapToStep(key: DriverTuningKey, value: number): number {
   return Math.max(min, Math.min(max, snapped));
 }
 
-function trialFor(settings: DriverTuning, run: SandboxRun): DriverTrial {
+function trialFor(settings: DriverTuning, run: SandboxRun, lineStrategy: LineStrategy): DriverTrial {
   const distance = run.frames.at(-1)?.[7] ?? 0;
   return {
     settings,
+    lineStrategy,
+    effectiveLineStrategy: run.lineStrategy ?? "centreline",
     run,
     completedLap: run.outcome === "lap_complete" && run.lapTime !== null,
     lapTimeS: run.lapTime,
@@ -207,6 +216,7 @@ export async function trainDriver(
   onTrial: (progress: DriverTrainingProgress) => void,
   mode: DriverTrainingMode = "tune",
   initialCornerMemory: CornerMemory = [],
+  lineOptions: LineTrainingOptions = { strategy: "centreline" },
 ): Promise<{ baseline: DriverTrial; best: DriverTrial; trials: DriverTrialSummary[]; cornerMemory: CornerMemory }> {
   if (!Number.isInteger(budget) || budget < 2 || budget > 24) {
     throw new Error("Training budget must be from 2 to 24 laps, including the baseline");
@@ -218,7 +228,7 @@ export async function trainDriver(
   initialSettings = validateDriverTuning(initialSettings);
   let cornerMemory = validateCornerMemory(initialCornerMemory);
 
-  async function evaluate(settings: DriverTuning, memory: CornerMemory): Promise<DriverTrial> {
+  async function evaluate(settings: DriverTuning, memory: CornerMemory, lineStrategy = lineOptions.strategy): Promise<DriverTrial> {
     const [run] = await simulateBaselineCaps(
       fixture,
       [setup.speedCapMps, setup.speedCapMps],
@@ -233,12 +243,14 @@ export async function trainDriver(
       1,
       [settings],
       [memory],
+      [lineStrategy],
     );
-    return trialFor(settings, run);
+    return trialFor(settings, run, lineStrategy);
   }
 
   const baseline = await evaluate(initialSettings, cornerMemory);
-  const total = budget;
+  const alternativeLines = (Object.keys(LINE_STRATEGIES) as LineStrategy[]).filter((line) => line !== lineOptions.strategy);
+  const total = mode === "line" ? Math.min(budget, alternativeLines.length + 1) : budget;
   const baselineSummary: DriverTrialSummary = {
     ...summarizeTrial(baseline),
     cornerMemory: validateCornerMemory(cornerMemory),
@@ -257,6 +269,21 @@ export async function trainDriver(
     };
   }
   onTrial({ completed: 1, total, trial: trials[0] });
+
+  if (mode === "line") {
+    for (const line of alternativeLines.slice(0, total - 1)) {
+      const memory = validateCornerMemory(lineOptions.memories?.[line] ?? []);
+      const trial = await evaluate(initialSettings, memory, line);
+      const summary = { ...summarizeTrial(trial), cornerMemory: memory, learnedCornerMemory: memory };
+      trials.push(summary);
+      if (isBetter(trial, best)) {
+        best = trial;
+        bestCornerMemory = memory;
+      }
+      onTrial({ completed: trials.length, total, trial: summary });
+    }
+    return { baseline, best, trials, cornerMemory: bestCornerMemory };
+  }
 
   const dimensions = DRIVER_KEYS.filter((key) => adjustable.includes(key));
   const seen = new Set([tuningKey(initialSettings)]);

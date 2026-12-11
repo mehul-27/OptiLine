@@ -617,6 +617,29 @@ test("corner learning pauses a failed turn, explores a fresh turn, and preserves
   assert.equal(replay.lapTime, trained.best.run.lapTime);
 });
 
+test("line search drives different paths and can replay its chosen line", async () => {
+  const carId = "red-bull-rb19-2023";
+  const preset = fixture.vehiclePresets[carId];
+  const cap = preset.dynamicVehicle.maxSpeedMps;
+  const settings = { gripUse: 0.4, brakingPreviewM: 65, steeringPreviewS: 0.95 };
+  const setup = {
+    speedCapMps: cap, setupId: "standard", grip: preset.defaultGripMu,
+    downforceAreaM2: preset.downforceConfig.coefficientAreaM2, gearSetupId: preset.stockGearSetupId, ballastKg: 0,
+  };
+  const result = await trainDriver(fixture, carId, setup, settings, [], 3, () => {}, "line");
+  assert.deepEqual(result.trials.map((trial) => trial.effectiveLineStrategy), ["centreline", "wide-entry", "late-apex"]);
+  assert.ok(result.trials.every((trial) => trial.completedLap));
+  assert.equal(result.best.lapTimeS, Math.min(...result.trials.map((trial) => trial.lapTimeS)));
+  assert.ok(result.best.lapTimeS < result.baseline.lapTimeS);
+
+  const [replay] = await simulateBaselineCaps(
+    fixture, [cap, cap], () => {}, undefined, undefined, undefined, true, undefined, carId, undefined,
+    1, [settings], [result.cornerMemory], [result.best.lineStrategy],
+  );
+  assert.equal(replay.lineStrategy, result.best.lineStrategy);
+  assert.deepEqual(replay.frames, result.best.run.frames);
+});
+
 test("the original 32 m/s Miata comparison remains reproducible", async () => {
   const carId = "mazda-mx5-2024-sport";
   const legacyFixture = structuredClone(fixture);

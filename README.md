@@ -70,6 +70,8 @@ In **Single lap**, select a saved **Driver** to run with that profile and its co
 
 Select **Learn corners** to lower the driver’s speed target near an off-track incident and try faster targets in individual turns after a clean lap. **Tune driver settings** searches the global controls you select. **Use best driver** saves the tested settings and the exact corner targets that produced the best replay. Named drivers are stored in the browser, and each driver’s corner memory is scoped to the selected car and circuit.
 
+Choose **Wide entry** or **Late apex** under **Racing line**, or select **Search racing lines** and click **Compare lines** to test the alternatives on the same car. **Use best driver** saves the selected line for future laps. Corner speed adjustments are kept separately for each line. In the replay, select a turn to compare entry, minimum, apex, and exit speeds from both runs.
+
 For a failed run, select **Inspect track exit** to pause and zoom to the recorded departure. Compare speed with the target, then check brake, steering, and tyre grip to decide what to try next. Training history keeps the distance and turn for each off-track attempt.
 
 Python supplies the circuit geometry and reference laps. The frontend tests check poses, progress, lap times, pedal commands, grip use, and terminal events against the Python reference data. To regenerate the inputs and reference results, run `uv` from `backend`.

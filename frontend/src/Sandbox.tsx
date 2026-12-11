@@ -3,8 +3,9 @@ import { ReplayPlayer, type Replay, type Run } from "./ReplayPlayer";
 import { formatSpeed } from "./speed";
 import { VehicleProfile, powerToWeight } from "./VehicleProfile";
 import { DriverLab } from "./DriverLab";
-import type { CornerMemory, DriverTrialSummary, DriverTuning } from "./driverTraining";
+import type { CornerMemory, DriverTrainingMode, DriverTrialSummary, DriverTuning } from "./driverTraining";
 import { loadDriverRoster, saveDriverRoster, type DriverProfile } from "./driverProfiles";
+import { LINE_STRATEGIES, type LineStrategy } from "./lineStrategies";
 import { SANDBOX_TRACKS } from "./sandboxTracks";
 import type { SandboxFixture, SandboxRun as WorkerRun, SandboxVehiclePreset as CarPreset } from "./sandboxSimulation";
 import type { SandboxWorkerRequest, SandboxWorkerResponse } from "./sandbox.worker";
@@ -13,8 +14,8 @@ type Fixture = Omit<SandboxFixture, "track"> & { track: Replay["track"] };
 type SandboxRun = Run & { massKg: number };
 type SimulationResult = { replay: Replay; runs: [SandboxRun, ...SandboxRun[]]; id: number; ballastOnly: boolean };
 type RunMode = "single" | "compare" | "driver";
-type DriverSearch = { mode: "tune" | "learn"; settings: DriverTuning; adjustable: (keyof DriverTuning)[]; budget: number };
-type DriverResult = { settings: DriverTuning; cornerMemory: CornerMemory };
+type DriverSearch = { mode: DriverTrainingMode; settings: DriverTuning; adjustable: (keyof DriverTuning)[]; budget: number };
+type DriverResult = { settings: DriverTuning; cornerMemory: CornerMemory; lineStrategy: LineStrategy };
 type SandboxTrack = (typeof SANDBOX_TRACKS)[number];
 
 const caps = [12, 16, 20, 24, 28, 32, ...[140, 160, 180, 200, 220, 240, 260, 280, 300, 320].map((kmh) => kmh / 3.6)];
@@ -137,6 +138,10 @@ function describeDriver(driver: DriverTuning): string {
   return `${Math.round(driver.gripUse * 100)}% grip target · ${driver.brakingPreviewM} m brake preview · ${driver.steeringPreviewS.toFixed(2)} s steering preview`;
 }
 
+function lineMemoryKey(trackId: string, carId: string, line: LineStrategy): string {
+  return JSON.stringify(line === "centreline" ? [trackId, carId] : [trackId, carId, line]);
+}
+
 function SetupSummary({ run, title = `Run ${run}`, setup, car }: { run: "A" | "B"; title?: string; setup: RunSetup; car: CarPreset }) {
   const mass = car.dynamicVehicle.massKg + setup.ballast;
   return (
@@ -195,7 +200,8 @@ export function Sandbox() {
   };
   const driver = roster.profiles.find((profile) => profile.id === roster.selectedId) ?? roster.profiles[0];
   const driverSettings = driver.tuning ?? driverDefaults;
-  const memoryKey = JSON.stringify([track.id, carId]);
+  const driverLine = driver.lineStrategy ?? "centreline";
+  const memoryKey = lineMemoryKey(track.id, carId, driverLine);
   const cornerMemory = driver.memories[memoryKey] ?? [];
 
   useEffect(() => saveDriverRoster(roster), [roster]);
@@ -217,8 +223,9 @@ export function Sandbox() {
     editDriver((profile) => ({ ...profile, tuning }));
   }
 
-  function useTrial({ settings, cornerMemory: memory }: DriverResult) {
-    editDriver((profile) => ({ ...profile, tuning: settings, memories: { ...profile.memories, [memoryKey]: memory } }));
+  function useTrial({ settings, cornerMemory: memory, lineStrategy }: DriverResult) {
+    const key = lineMemoryKey(track.id, carId, lineStrategy);
+    editDriver((profile) => ({ ...profile, tuning: settings, lineStrategy, memories: { ...profile.memories, [key]: memory } }));
   }
 
   function clearCornerMemory() {
@@ -313,8 +320,10 @@ export function Sandbox() {
     const profileB = driverLab ? driver : roster.profiles.find(({ id }) => id === driverIdB);
     const tuningA = driverLab ? driverDefaults : profileA ? profileA.tuning ?? driverDefaults : undefined;
     const tuningB = profileB ? profileB.tuning ?? driverDefaults : undefined;
-    const memoryA = profileA?.memories[memoryKey];
-    const memoryB = profileB?.memories[memoryKey];
+    const lineA = profileA?.lineStrategy ?? "centreline";
+    const lineB = profileB?.lineStrategy ?? "centreline";
+    const memoryA = profileA?.memories[lineMemoryKey(track.id, carId, lineA)];
+    const memoryB = profileB?.memories[lineMemoryKey(track.id, carId, lineB)];
     setProgress(0);
     setError("");
     setDriverTask(training ? "train" : driverLab ? "test" : null);
@@ -349,15 +358,17 @@ export function Sandbox() {
         const isTraining = data.type === "training-result";
         if (isTraining) {
           setTrials(data.trials);
-          setBestDriver({ settings: data.settings, cornerMemory: data.cornerMemory });
+          setBestDriver({ settings: data.settings, cornerMemory: data.cornerMemory, lineStrategy: data.lineStrategy });
         }
         const [first, second] = isTraining ? [data.baseline, data.best] : data.runs;
         const firstLabel = driverLab ? (isTraining ? `${driver.name} · Start` : "Preset driver")
           : `${runMode === "compare" ? "A · " : ""}${profileA?.name ?? "Preset driver"}`;
         const secondLabel = isTraining ? `${driver.name} · Best` : `B · ${profileB?.name ?? "Preset driver"}`;
-        const decorate = (run: WorkerRun, setup: RunSetup, label: string, tuning?: DriverTuning, memory?: CornerMemory): SandboxRun => {
+        const decorate = (run: WorkerRun, setup: RunSetup, label: string, line: LineStrategy, tuning?: DriverTuning, memory?: CornerMemory): SandboxRun => {
           const details = [speedLimitLabel(setup.cap), setupLabel(setup, car)];
           if (tuning) details.splice(1, 0, describeDriver(tuning));
+          const effectiveLine = run.lineStrategy ?? "centreline";
+          details.push(line === effectiveLine ? LINE_STRATEGIES[line] : `${LINE_STRATEGIES[line]} · ${LINE_STRATEGIES[effectiveLine].toLowerCase()} fallback`);
           if (memory?.length) details.push(`${memory.length} learned ${memory.length === 1 ? "corner" : "corners"}`);
           return {
             ...run, label, setupLabel: details.join(" · "),
@@ -366,8 +377,8 @@ export function Sandbox() {
             tyreModel: { config: car.gripConfig, referenceGrip: setup.grip },
           };
         };
-        const a = decorate(first, setupA, firstLabel, isTraining ? training?.settings : tuningA, isTraining ? cornerMemory : memoryA);
-        const b = second && decorate(second, secondSetup, secondLabel, isTraining ? data.settings : tuningB, isTraining ? data.cornerMemory : memoryB);
+        const a = decorate(first, setupA, firstLabel, isTraining ? driverLine : lineA, isTraining ? training?.settings : tuningA, isTraining ? cornerMemory : memoryA);
+        const b = second && decorate(second, secondSetup, secondLabel, isTraining ? data.lineStrategy : lineB, isTraining ? data.settings : tuningB, isTraining ? data.cornerMemory : memoryB);
         setResult({
           id: ++sequence.current,
           runs: b ? [a, b] : [a],
@@ -390,7 +401,16 @@ export function Sandbox() {
         carId, ballastKg: [setupA.ballast, secondSetup.ballast], runCount: runMode === "single" ? 1 : 2,
         driverTuning: [tuningA, tuningB],
         driverCornerMemory: [memoryA, memoryB],
-        training: training && { ...training, cornerMemory },
+        lineStrategies: [lineA, lineB],
+        training: training && {
+          ...training, cornerMemory,
+          lineOptions: {
+            strategy: driverLine,
+            memories: Object.fromEntries(Object.keys(LINE_STRATEGIES).map((candidate) => [
+              candidate, driver.memories[lineMemoryKey(track.id, carId, candidate as LineStrategy)],
+            ])),
+          },
+        },
       } satisfies SandboxWorkerRequest);
     } catch (reason) {
       finishTask();
@@ -419,7 +439,7 @@ export function Sandbox() {
               {SANDBOX_TRACKS.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select>
           </label>
-          <div className="session-meta"><span>Model <strong>Four-wheel dynamics</strong></span><span>Controller <strong>Grip-aware centreline</strong></span></div>
+          <div className="session-meta"><span>Model <strong>Four-wheel dynamics</strong></span><span>Controller <strong>Grip-aware path following</strong></span></div>
         </div>
       </div>
       {car ? <VehicleProfile car={car} selection={<label className="vehicle-chooser">Car
@@ -470,6 +490,8 @@ export function Sandbox() {
         driver={driver}
         roster={roster.profiles}
         cornerMemory={cornerMemory}
+        lineStrategy={driverLine}
+        onLineChange={(lineStrategy) => editDriver((profile) => ({ ...profile, lineStrategy }))}
         onSelectDriver={selectDriver}
         onCreateDriver={createDriver}
         onRenameDriver={(name) => editDriver((profile) => ({ ...profile, name }))}

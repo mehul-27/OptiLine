@@ -154,11 +154,21 @@ h2 { font: 800 clamp(22px, 2.4vw, 31px)/1.12 var(--display); letter-spacing: -.0
 .line-offset-run.alternate { stroke: #326989; stroke-dasharray: 3 2; }
 .line-offset-dot { fill: var(--carbon); }
 .line-offset-cursor { stroke: var(--carbon); stroke-dasharray: 2 2; vector-effect: non-scaling-stroke; }
-.corner-readout dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; }
-.corner-readout dt { font: 600 10px var(--mono); color: var(--muted); text-transform: uppercase; }
-.corner-readout dd { margin: 3px 0 0; font: 700 12px var(--mono); }
+.corner-readout-heading, .corner-run header { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.corner-readout-heading { margin-bottom: 7px; font: 700 10px var(--mono); text-transform: uppercase; }
+.corner-readout-heading span, .corner-run header span { color: var(--muted); font-weight: 500; }
+.corner-run-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; }
+.corner-run-grid.has-alternate { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.corner-run { min-width: 0; padding: 7px 9px; border: 1px solid var(--rule); border-left: 3px solid var(--red-dark); background: #fffaf0; }
+.corner-run.alternate { border-left-color: #326989; }
+.corner-run header { margin-bottom: 7px; font: 600 10px var(--mono); }
+.corner-run dl { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; margin: 0; }
+.corner-readout dt { font: 600 9px var(--mono); color: var(--muted); text-transform: uppercase; }
+.corner-readout dd { margin: 3px 0 0; font: 700 11px var(--mono); }
 .corner-readout button { border: 0; background: transparent; padding: 0; color: var(--red-dark); font: inherit; text-decoration: underline; text-underline-offset: 3px; }
-.corner-readout p { margin-top: 6px; color: var(--muted); font-size: 12px; }
+.corner-readout p { margin: 6px 0 0; color: var(--muted); font-size: 11px; }
+.corner-readout .corner-incomplete { color: #9f1e17; font: 600 9px var(--mono); }
+@media (max-width: 680px) { .corner-run-grid.has-alternate { grid-template-columns: minmax(0, 1fr); } }
 .line-incident {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px;
   align-items: center; padding: 9px 14px; border-top: 1px solid #b52119;

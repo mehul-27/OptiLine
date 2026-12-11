@@ -220,3 +220,9 @@ The named-circuit benchmark decisions below describe the original hand-drawn fix
 - **Select a preset or saved driver for each run.** Single lap and Compare runs use the same driver settings and car/track corner memory as Driver Lab. The result identifies the driver and the tested setup.
 - **Use a clean-lap baseline before probing local pace.** The deployed RB19 session repeatedly reached the local correction floor at an 80% grip target. Controlled Silverstone runs with fresh corner memory completed at 40% while holding the driver's 77 m brake and 1.06 s steering previews fixed.
 - **Prioritize completion recovery and wheel-level planning.** A future recovery pass should back off the global grip target when local training stalls, then build pace from a clean lap. Use the same per-wheel grip limits for planning and simulation and log the approach to each incident.
+
+## Driver racing-line search
+
+- **Generate wide-entry and late-apex paths inside the track boundaries.** The driver steers to the selected path and plans speed from its curvature using the same estimation window as the centreline export. Lap timing and progress still use the circuit reference.
+- **Rank driven laps and save the chosen line with the driver.** Only completed laps can win on lap time. Saved corner adjustments stay associated with their car, track, and line so they can be replayed together.
+- **Compare corner minimums and exits against the lap result.** The Silverstone RB19 reference ran 2:16.683 on the centreline, 2:15.813 with wide entry, and 2:15.025 with late apex. The replay’s Turn 11 minimum rose from 136.9 to 155.8 km/h with late apex. The Miata’s wide-entry lap ended off track.

@@ -150,10 +150,26 @@ export function RacingLineMap({ replay, run, frame, otherRun, otherFrame, focus,
   } else if ((incident?.steeringPct ?? 0) >= 90) {
     incidentHint = "The steering command was near full lock. Compare the steering preview and the driven line here.";
   }
-  const apex = corner?.apexByRun[focus];
   const cornerSamples = displayedTurn?.samplesByRun[focus];
-  const exitReached = displayedTurn && (activeRun.outcome === "lap_complete" ||
-    (displayedTurn.startDistanceM < displayedTurn.endDistanceM && (activeLine.at(-1)?.distanceM ?? 0) >= displayedTurn.endDistanceM));
+  const cornerMetrics = (key: RunKey) => {
+    if (!displayedTurn) return undefined;
+    const samples = displayedTurn.samplesByRun[key] ?? [];
+    if (!samples.length) return { samples, complete: false, minimum: undefined, apexSample: undefined };
+    const span = ((displayedTurn.endDistanceM - displayedTurn.startDistanceM) + analysis.trackLengthM) % analysis.trackLengthM;
+    const reachedEnd = samples.some((sample) => {
+      const relative = ((sample.distanceM - displayedTurn.startDistanceM) % analysis.trackLengthM + analysis.trackLengthM) % analysis.trackLengthM;
+      return relative >= span - Math.max(2, analysis.trackLengthM / Math.max(1, samples.length));
+    });
+    const targetRun = key === "a" ? run : otherRun;
+    const complete = Boolean(targetRun && (targetRun.outcome === "lap_complete" || reachedEnd));
+    return {
+      samples, complete,
+      minimum: samples.reduce((best, sample) => sample.speedMps < best.speedMps ? sample : best),
+      apexSample: displayedTurn.apexByRun[key],
+    };
+  };
+  const cornerRunKeys: RunKey[] = otherRun ? ["a", "b"] : [focus];
+  const focusedTurnComplete = cornerMetrics(focus)?.complete ?? false;
   const mesh = useMemo(() => {
     const { outer, inner, gate } = replay.track;
     const xs = outer.map(([x]) => x);
@@ -257,7 +273,7 @@ export function RacingLineMap({ replay, run, frame, otherRun, otherFrame, focus,
           {mesh.b && <path d={mesh.b} className="line-full alternate" />}
           <line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} className="line-gate" />
           {displayedTurn && <>
-            {(exitReached ? ["entry", "exit"] : ["entry"]).map((point) => {
+            {(focusedTurnComplete ? ["entry", "exit"] : ["entry"]).map((point) => {
               const sample = point === "entry" ? cornerSamples?.[0] : cornerSamples?.at(-1);
               const [x, y] = sample ? mesh.project(sample.x, sample.y) : mesh.project(...(point === "entry" ? displayedTurn.entry : displayedTurn.exit));
               return <g key={point} className="line-endpoint" transform={`translate(${x} ${y}) scale(${view.markerScale})`}>
@@ -303,14 +319,29 @@ export function RacingLineMap({ replay, run, frame, otherRun, otherFrame, focus,
         <small>{incidentHint}</small>
       </section>}
       {corner && <div className="corner-readout">
-        {apex && cornerSamples?.length ? <>
-          <dl>
-            <div><dt>Entry speed</dt><dd>{formatSpeed(cornerSamples[0].speedMps)}</dd></div>
-            <div><dt>Apex speed</dt><dd><button type="button" onClick={() => onSeek(apex.timeS, focus)} title="Scrub to the recorded apex">{formatSpeed(apex.speedMps)}</button></dd></div>
-            <div><dt>Exit speed</dt><dd>{exitReached ? formatSpeed(cornerSamples[cornerSamples.length - 1].speedMps) : "—"}</dd></div>
-          </dl>
-          <p>At the apex · {Math.round(apex.brake * 100)}% brake{apex.insideClearanceM !== undefined && ` · ${apex.insideClearanceM.toFixed(1)} m from the inside edge`}</p>
-        </> : <p>No apex recorded for this run in this turn.</p>}
+        <div className="corner-readout-heading"><strong>{corner.label} corner speeds</strong><span>Measured from this replay</span></div>
+        <div className={`corner-run-grid${otherRun ? " has-alternate" : ""}`}>
+          {cornerRunKeys.map((key) => {
+            const metrics = cornerMetrics(key);
+            const label = key === "a" ? run.label : otherRun?.label ?? "Run B";
+            const measuredApex = metrics?.apexSample;
+            return <section className={`corner-run${key === "b" ? " alternate" : ""}`} key={key} aria-label={`${label} corner speed analysis`}>
+              <header><strong>{label}</strong><span>{metrics?.complete ? "Turn complete" : "Incomplete turn"}</span></header>
+              {metrics?.samples.length ? <dl>
+                <div><dt>Entry</dt><dd>{formatSpeed(metrics.samples[0].speedMps)}</dd></div>
+                <div><dt>Minimum</dt><dd>{metrics.minimum
+                  ? <button type="button" onClick={() => onSeek(metrics.minimum!.timeS, key)} title="Scrub to minimum recorded corner speed">{formatSpeed(metrics.minimum.speedMps)}</button>
+                  : "—"}</dd></div>
+                <div><dt>Measured apex</dt><dd>{measuredApex
+                  ? <button type="button" onClick={() => onSeek(measuredApex.timeS, key)} title="Scrub to the measured apex">{formatSpeed(measuredApex.speedMps)}</button>
+                  : "—"}</dd></div>
+                <div><dt>Exit</dt><dd>{metrics.complete ? formatSpeed(metrics.samples.at(-1)!.speedMps) : "—"}</dd></div>
+              </dl> : <p>No samples recorded in this turn.</p>}
+              {!metrics?.complete && <p className="corner-incomplete">Exit speed unavailable · lap ended before turn exit.</p>}
+              {measuredApex && key === focus && <p>At the apex · {Math.round(measuredApex.brake * 100)}% brake{measuredApex.insideClearanceM !== undefined && ` · ${measuredApex.insideClearanceM.toFixed(1)} m from the inside edge`}</p>}
+            </section>;
+          })}
+        </div>
       </div>}
       {analysis.lineByRun.a?.length ? <OffsetChart primary={analysis.lineByRun.a} alternate={analysis.lineByRun.b}
         trackLength={analysis.trackLengthM} current={current} corner={corner} onDistance={(distance) => {

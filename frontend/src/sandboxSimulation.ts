@@ -11,6 +11,7 @@ export type ReplayFrame = [
 import { axleNormalLoads, axleUtilization, blendState, dynamicGripStep, lowSpeedBlend, staticGripLateralAccel, wheelGripCapacityN, wheelNormalLoads, wheelUtilization, wheelbaseM, type DownforceConfig, type DoubleTrackConfig, type DynamicState, type GripConfig, type WheelValues } from "./sandboxDynamics.ts";
 import { advancePowertrain, validatePowertrainConfig, type GearSetupId, type PowertrainConfig, type PowertrainState } from "./sandboxPowertrain.ts";
 import type { CornerMemory, DriverTuning } from "./driverTraining.ts";
+import type { LineStrategy } from "./lineStrategies.ts";
 
 export interface SandboxFixture {
   schemaVersion: 1;
@@ -85,6 +86,7 @@ export interface RoadLoadConfig {
 
 export interface SandboxRun {
   label: string;
+  lineStrategy?: LineStrategy;
   outcome: "lap_complete" | "off_track" | "time_limit";
   lapTime: number | null;
   speedCapMps: number;
@@ -496,6 +498,120 @@ function corridorCoversSegment(start: Point, end: Point, outer: Point[], inner: 
   return inCorridor(start, outer, inner) && inCorridor(end, outer, inner);
 }
 
+interface RacingPath {
+  points: Point[];
+  cumulative: number[];
+  samples: SandboxFixture["baselinePath"]["samples"];
+}
+
+function smoothStep(value: number): number {
+  const t = Math.max(0, Math.min(1, value));
+  return t * t * (3 - 2 * t);
+}
+
+function buildRacingLine(fixture: SandboxFixture, strategy: LineStrategy): RacingPath | undefined {
+  const source = fixture.baselinePath.samples;
+  const count = source.length - 1;
+  if (count < 4 || (strategy !== "wide-entry" && strategy !== "late-apex")) return undefined;
+  const trackLength = source[count].s;
+  if (!(trackLength > 0)) return undefined;
+  const offsets = Array<number>(count).fill(0);
+  const windows = deriveCornerWindows(source.slice(0, count), trackLength);
+  for (const corner of windows) {
+    const cornerSample = source.slice(0, count).reduce((best, sample) =>
+      Math.abs(sample.s - corner.centerM) < Math.abs(best.s - corner.centerM) ? sample : best, source[0]);
+    const turnSign = Math.sign(cornerSample.curvature);
+    if (!turnSign) continue;
+    const half = Math.min(corner.halfWidthM, 0.18 * trackLength);
+    const apexS = corner.centerM + (strategy === "late-apex" ? Math.min(9, half * 0.25) : 0);
+    for (let index = 0; index < count; index += 1) {
+      let delta = source[index].s - apexS;
+      delta = ((delta + trackLength / 2) % trackLength + trackLength) % trackLength - trackLength / 2;
+      const normalized = delta / half;
+      const distance = Math.abs(normalized);
+      if (distance > 1.35) continue;
+      const outside = strategy === "wide-entry" ? 4.2 : 3.2;
+      const inside = strategy === "wide-entry" ? 4.2 : 4.5;
+      const edgeValue = -outside;
+      let profile: number;
+      if (normalized <= 0) {
+        const fraction = smoothStep((normalized + 1) / 1);
+        profile = edgeValue + (inside - edgeValue) * fraction;
+      } else {
+        const fraction = smoothStep(normalized);
+        profile = inside + (edgeValue - inside) * fraction;
+      }
+      if (distance > 1) profile *= 1 - smoothStep((distance - 1) / 0.35);
+      // Overlapping corner windows choose the strongest requested displacement.
+      const offset = turnSign * profile;
+      if (Math.abs(offset) > Math.abs(offsets[index])) offsets[index] = offset;
+    }
+  }
+
+  const points: Point[] = [];
+  for (let index = 0; index < count; index += 1) {
+    const previous = source[(index - 1 + count) % count];
+    const next = source[(index + 1) % count];
+    const dx = next.x - previous.x;
+    const dy = next.y - previous.y;
+    const tangentLength = Math.hypot(dx, dy);
+    if (tangentLength < 1e-6) return undefined;
+    const normalX = -dy / tangentLength;
+    const normalY = dx / tangentLength;
+    let offset = offsets[index];
+    const base: Point = [source[index].x, source[index].y];
+    const isSafe = (distance: number) => {
+      const point: Point = [base[0] + normalX * distance, base[1] + normalY * distance];
+      return inCorridor(point, fixture.track.outer, fixture.track.inner)
+        && nearestBoundaryDistance(point, fixture.track.outer) >= 1.2
+        && nearestBoundaryDistance(point, fixture.track.inner) >= 1.2;
+    };
+    if (!isSafe(offset)) {
+      // Reduce each requested move against the actual polygon corridor. If even
+      // the reference line fails this check, reject the candidate entirely.
+      if (!isSafe(0)) return undefined;
+      let safe = 0;
+      let unsafe = offset;
+      for (let iteration = 0; iteration < 16; iteration += 1) {
+        const middle = (safe + unsafe) / 2;
+        if (isSafe(middle)) safe = middle;
+        else unsafe = middle;
+      }
+      offset = safe;
+    }
+    points.push([base[0] + normalX * offset, base[1] + normalY * offset]);
+  }
+
+  // Reject sharp kinks or paths whose connecting segments leave the usable track.
+  for (let index = 0; index < count; index += 1) {
+    const a = points[index];
+    const b = points[(index + 1) % count];
+    if (!corridorCoversSegment(a, b, fixture.track.outer, fixture.track.inner)) return undefined;
+  }
+  const cumulative = [0];
+  for (let index = 0; index < count; index += 1) {
+    const a = points[index];
+    const b = points[(index + 1) % count];
+    cumulative.push(cumulative[index] + Math.hypot(b[0] - a[0], b[1] - a[1]));
+  }
+  const length = cumulative[count];
+  const curvatureStencil = Math.max(1, Math.floor(count / 64));
+  const samples = points.map((point, index) => {
+    // Match Python's centerline curvature stencil (about 1/64 of the lap).
+    // A local vertex stencil magnifies polygon-offset noise into false speed limits.
+    const before = points[(index - curvatureStencil + count) % count];
+    const after = points[(index + curvatureStencil) % count];
+    const a = Math.hypot(point[0] - before[0], point[1] - before[1]);
+    const b = Math.hypot(after[0] - point[0], after[1] - point[1]);
+    const c = Math.hypot(after[0] - before[0], after[1] - before[1]);
+    const cross = (point[0] - before[0]) * (after[1] - before[1]) - (point[1] - before[1]) * (after[0] - before[0]);
+    const curvature = a * b * c > 1e-9 ? 2 * cross / (a * b * c) : 0;
+    return { x: point[0], y: point[1], s: cumulative[index], curvature };
+  });
+  samples.push({ ...samples[0], s: length });
+  return { points, cumulative, samples };
+}
+
 function gateSide(point: Point, origin: Point, normal: Point): number {
   const distance = normal[0] * (point[0] - origin[0]) + normal[1] * (point[1] - origin[1]);
   return Math.abs(distance) > 1e-9 ? distance : 0;
@@ -520,6 +636,7 @@ async function simulateRun(
   onProgress: (progress: SimulationProgress) => void,
   driverTuning?: DriverTuning,
   cornerMemory: CornerMemory = [],
+  lineStrategy: LineStrategy = "centreline",
 ): Promise<SandboxRun> {
   const carPreset = carId === undefined ? undefined : fixture.vehiclePresets?.[carId];
   const maximumSpeedCap = carPreset?.dynamicVehicle.maxSpeedMps ?? 32;
@@ -533,9 +650,20 @@ async function simulateRun(
     cumulative.push(cumulative[i] + Math.hypot(next[0] - points[i][0], next[1] - points[i][1]));
   }
   const trackLength = cumulative[cumulative.length - 1];
-  const curvature = [...fixture.centerline.curvature, fixture.centerline.curvature[0]];
   const pathSamples = fixture.baselinePath.samples;
-  const pathS = pathSamples.map((sample) => sample.s);
+  const racingPath = lineStrategy === "centreline" ? undefined : buildRacingLine(fixture, lineStrategy);
+  const effectiveLineStrategy: LineStrategy = racingPath ? lineStrategy : "centreline";
+  // A geometrically valid candidate is used for steering and curvature planning;
+  // progress, finish crossings, and incident distances remain on the track reference.
+  const controlPoints = racingPath?.points ?? points;
+  const controlCumulative = racingPath?.cumulative ?? cumulative;
+  const controlLength = controlCumulative[controlCumulative.length - 1];
+  const controlSamples = racingPath?.samples ?? pathSamples;
+  const controlFixture = racingPath
+    ? { ...fixture, baselinePath: { samples: controlSamples } }
+    : fixture;
+  const curvature = [...fixture.centerline.curvature, fixture.centerline.curvature[0]];
+  const pathS = controlSamples.map((sample) => sample.s);
   if (carId !== undefined && (!carPreset || carPreset.schemaVersion !== 1 || carPreset.carId !== carId)) {
     throw new Error(`Unknown vehicle preset: ${carId}`);
   }
@@ -566,7 +694,17 @@ async function simulateRun(
   const doubleTrack = fourWheel && baseDoubleTrack
     ? { ...baseDoubleTrack, driveForceRearFraction: powertrain?.driveForceRearFraction ?? carPreset?.driveForceRearFraction ?? baseDoubleTrack.driveForceRearFraction }
     : undefined;
-  const pathSpeed = buildSpeedProfile(fixture, speedCap, gripMu, roadLoad, downforce, dynamicVehicle ?? selectedDynamicVehicle, gripConfig ?? selectedGripConfig, driverTuning?.gripUse ?? carPreset?.gripPlannerReserveFraction, cornerMemory);
+  const controlCornerMemory = racingPath ? cornerMemory.map((margin) => {
+    let nearestIndex = 0;
+    let nearestDistance = Infinity;
+    for (let index = 0; index < pathSamples.length - 1; index += 1) {
+      const difference = Math.abs(pathSamples[index].s - margin.centerM);
+      const distance = Math.min(difference, trackLength - difference);
+      if (distance < nearestDistance) { nearestDistance = distance; nearestIndex = index; }
+    }
+    return { ...margin, centerM: controlSamples[nearestIndex].s };
+  }) : cornerMemory;
+  const pathSpeed = buildSpeedProfile(controlFixture, speedCap, gripMu, roadLoad, downforce, dynamicVehicle ?? selectedDynamicVehicle, gripConfig ?? selectedGripConfig, driverTuning?.gripUse ?? carPreset?.gripPlannerReserveFraction, controlCornerMemory);
   const vehicle = fixture.vehicle;
   if (gripMu !== undefined && (!dynamicVehicle || !gripConfig || !(gripMu > 0))) {
     throw new Error("Grip simulation requires dynamicVehicle and gripConfig fixture data, plus a positive μ");
@@ -589,6 +727,7 @@ async function simulateRun(
   const startSpeed = Math.min(speedCap, Math.max(start.speed, carPreset?.rollingStartSpeedMps ?? start.speed));
   let state: State = { ...start, speed: startSpeed, ...(dynamicVehicle ? { vx: startSpeed, vy: 0, yawRate: 0 } : {}) };
   let projection = project([state.x, state.y], points, cumulative);
+  let controlProjection = racingPath ? project([state.x, state.y], controlPoints, controlCumulative) : projection;
   const initialSide = gateSide([state.x, state.y], gate[0], normal);
   let lapStart = initialSide === 0 && pointOnGate([state.x, state.y], gate, tangent, gateLength) ? 0 : null;
   let winding = 0;
@@ -618,11 +757,14 @@ async function simulateRun(
   const frames: ReplayFrame[] = [replayFrame(0, round(state.x, 3), round(state.y, 3), round(state.heading, 5), round(state.speed, 3), 0, 0, 0, gripMu === undefined ? undefined : 0, initialLoads, initialWheelLoads, initialWheelUtil, initialGear?.sample.gear, initialGear?.sample.engineRpm)];
 
   while (steps < fixture.maxSteps) {
-    const arcLength = positiveModulo(gripMu === undefined ? progress : projection.s, pathSamples[pathSamples.length - 1].s);
+    const arcLength = positiveModulo(
+      racingPath ? controlProjection.s : (gripMu === undefined ? progress : projection.s),
+      controlSamples[controlSamples.length - 1].s,
+    );
     let targetSpeed = interpolate(arcLength, pathS, pathSpeed);
     if (gripMu !== undefined) {
       const speedLookaheadM = driverTuning?.brakingPreviewM ?? carPreset?.speedPlannerLookaheadM ?? 20;
-      targetSpeed = Math.min(targetSpeed, interpolate(positiveModulo(arcLength + speedLookaheadM, pathSamples[pathSamples.length - 1].s), pathS, pathSpeed));
+      targetSpeed = Math.min(targetSpeed, interpolate(positiveModulo(arcLength + speedLookaheadM, controlSamples[controlSamples.length - 1].s), pathS, pathSpeed));
     }
     const [offset, headingError, upcomingCurvature] = gripMu === undefined
       ? observationFeatures(fixture, state, projection, cumulative, trackLength, curvature)
@@ -640,7 +782,7 @@ async function simulateRun(
       // Mirror the tuned dynamic-only pure-pursuit controller; target selection
       // uses projected track arc, while replay pedal channels remain hardware-normalized.
       const lookahead = Math.max(6, (driverTuning?.steeringPreviewS ?? carPreset?.steeringLookaheadTimeS ?? 1.4) * dynamicState.vx);
-      const target = pointAtArcLength(projection.s + lookahead, points, cumulative, trackLength);
+      const target = pointAtArcLength(controlProjection.s + lookahead, controlPoints, controlCumulative, controlLength);
       const dx = target[0] - dynamicState.x;
       const dy = target[1] - dynamicState.y;
       const distanceSquared = Math.max(dx * dx + dy * dy, 1e-12);
@@ -752,6 +894,7 @@ async function simulateRun(
     const movementStart: Point = [state.x, state.y];
     const movementEnd: Point = [next.x, next.y];
     const nextProjection = project(movementEnd, points, cumulative);
+    const nextControlProjection = racingPath ? project(movementEnd, controlPoints, controlCumulative) : nextProjection;
 
     if (!corridorCoversSegment(movementStart, movementEnd, fixture.track.outer, fixture.track.inner)) {
       outcome = "off_track";
@@ -772,6 +915,7 @@ async function simulateRun(
     }
     state = next;
     projection = nextProjection;
+    controlProjection = nextControlProjection;
     frames.push(replayFrame(round(steps * fixture.dtS, 1), round(state.x, 3), round(state.y, 3), round(state.heading, 5), round(state.speed, 3), round(Math.max(longitudinalAction, 0), 3), round(Math.max(-longitudinalAction, 0), 3), round(progress, 3), gripMu === undefined ? undefined : round(intervalUtilization, 6), intervalLoads, intervalWheelLoads, intervalWheelUtil, powertrainSample?.gear, powertrainSample?.engineRpm));
     if (outcome === "lap_complete") break;
 
@@ -785,7 +929,8 @@ async function simulateRun(
     ? offTrackIncident(fixture, frames.at(-1)!, pathSamples, trackLength, lastTargetSpeedMps, lastSteeringPct)
     : undefined;
   return {
-    label: `Centreline baseline · ${speedCap} m/s · ${setupId}`,
+    label: `${effectiveLineStrategy === "centreline" ? "Centreline baseline" : `Racing line (${effectiveLineStrategy})`} · ${speedCap} m/s · ${setupId}`,
+    lineStrategy: effectiveLineStrategy,
     outcome,
     lapTime,
     speedCapMps: speedCap,
@@ -910,6 +1055,7 @@ export async function simulateBaselineCaps(
   runCount: 1 | 2 = 2,
   driverTuning?: [DriverTuning?, DriverTuning?],
   driverCornerMemory?: [CornerMemory?, CornerMemory?],
+  lineStrategies?: [LineStrategy?, LineStrategy?],
 ): Promise<[SandboxRun, SandboxRun?]> {
   if (fixture.schemaVersion !== 1) throw new Error("Unsupported sandbox fixture schema");
   if (fixture.centerline.points.length !== fixture.centerline.curvature.length) throw new Error("Centerline curvature length mismatch");
@@ -1040,8 +1186,8 @@ export async function simulateBaselineCaps(
       throw new Error("Four-wheel runs require valid doubleTrackConfig schemaVersion 1");
     }
   }
-  const first = await simulateRun(fixture, caps[0], setupIds[0], effectiveGrips?.[0], effectiveDownforceAreas?.[0], fourWheel, selectedGearSetupIds?.[0], carId, ballastKg?.[0], 0, onProgress, driverTuning?.[0], driverCornerMemory?.[0]);
+  const first = await simulateRun(fixture, caps[0], setupIds[0], effectiveGrips?.[0], effectiveDownforceAreas?.[0], fourWheel, selectedGearSetupIds?.[0], carId, ballastKg?.[0], 0, onProgress, driverTuning?.[0], driverCornerMemory?.[0], lineStrategies?.[0]);
   if (runCount === 1) return [first];
-  const second = await simulateRun(fixture, caps[1], setupIds[1], effectiveGrips?.[1], effectiveDownforceAreas?.[1], fourWheel, selectedGearSetupIds?.[1], carId, ballastKg?.[1], 1, onProgress, driverTuning?.[1], driverCornerMemory?.[1]);
+  const second = await simulateRun(fixture, caps[1], setupIds[1], effectiveGrips?.[1], effectiveDownforceAreas?.[1], fourWheel, selectedGearSetupIds?.[1], carId, ballastKg?.[1], 1, onProgress, driverTuning?.[1], driverCornerMemory?.[1], lineStrategies?.[1]);
   return [first, second];
 }

@@ -1,9 +1,11 @@
 import { validateCornerMemory, validateDriverTuning, type CornerMemory, type DriverTuning } from "./driverTraining";
+import { isLineStrategy, type LineStrategy } from "./lineStrategies";
 
 export type DriverProfile = {
   id: string;
   name: string;
   tuning: DriverTuning | null;
+  lineStrategy?: LineStrategy;
   memories: Record<string, CornerMemory>;
 };
 
@@ -45,6 +47,7 @@ function savedProfile(value: unknown): DriverProfile | null {
     id: profile.id,
     name: profile.name.trim().slice(0, DRIVER_NAME_LIMIT),
     tuning: savedTuning(profile.tuning),
+    lineStrategy: isLineStrategy(profile.lineStrategy) ? profile.lineStrategy : undefined,
     memories,
   };
 }

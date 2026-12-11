@@ -26,6 +26,9 @@
 .driver-roster input { border: 1px solid var(--ink); padding: 0 9px; background: var(--paper); color: var(--ink); font: 500 14px/1 Inter, sans-serif; }
 .driver-roster button { min-height: 38px; }
 .driver-roster p { grid-column: 1 / -1; color: var(--red-dark); font-size: 12px; }
+.driver-line-choice { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 14px; margin-bottom: 12px; }
+.driver-line-choice label { display: grid; gap: 4px; color: var(--muted); font: 600 10px var(--mono); text-transform: uppercase; }
+.driver-line-choice p { color: var(--muted); font-size: 12px; line-height: 1.4; padding-bottom: 4px; }
 .driver-mode-help, .driver-memory { margin-top: 9px; color: var(--muted); font-size: 12px; line-height: 1.4; }
 .driver-memory summary { width: fit-content; color: var(--ink); cursor: pointer; font-weight: 600; }
 .driver-memory ul { margin: 6px 0 0; padding-inline-start: 18px; }

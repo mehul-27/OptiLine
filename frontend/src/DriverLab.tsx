@@ -1,9 +1,10 @@
 import "./driverLab.css";
 import { useState } from "react";
-import { DRIVER_LIMITS, type CornerMemory, type DriverTrialSummary, type DriverTuning, type DriverTuningKey } from "./driverTraining";
+import { DRIVER_LIMITS, type CornerMemory, type DriverTrainingMode, type DriverTrialSummary, type DriverTuning, type DriverTuningKey } from "./driverTraining";
 import { DRIVER_NAME_LIMIT, type DriverProfile } from "./driverProfiles";
+import { isLineStrategy, LINE_STRATEGIES, type LineStrategy } from "./lineStrategies";
 
-type DriverCandidate = { settings: DriverTuning; cornerMemory: CornerMemory };
+type DriverCandidate = { settings: DriverTuning; cornerMemory: CornerMemory; lineStrategy: LineStrategy };
 
 type DriverLabProps = {
   settings: DriverTuning;
@@ -11,13 +12,15 @@ type DriverLabProps = {
   driver: DriverProfile;
   roster: DriverProfile[];
   cornerMemory: CornerMemory;
+  lineStrategy: LineStrategy;
+  onLineChange: (line: LineStrategy) => void;
   onSelectDriver: (id: string) => void;
   onCreateDriver: (name: string) => void;
   onRenameDriver: (name: string) => void;
   onClearMemory: () => void;
   onUseTrial: (candidate: DriverCandidate) => void;
   onChange: (settings: DriverTuning) => void;
-  onTrain: (options: { mode: "tune" | "learn"; settings: DriverTuning; adjustable: DriverTuningKey[]; budget: number }) => void;
+  onTrain: (options: { mode: DriverTrainingMode; settings: DriverTuning; adjustable: DriverTuningKey[]; budget: number }) => void;
   onTest: () => void;
   onReset: () => void;
   onCancel: () => void;
@@ -38,6 +41,12 @@ const settingInfo: {
   { key: "steeringPreviewS", label: "Steering preview", description: "How far ahead it aims when steering toward the path." },
 ];
 
+const trainingHelp: Record<DriverTrainingMode, string> = {
+  line: "Tests each line with the same car and driver controls, using any corner speeds saved for that line. Completed laps are ranked by time.",
+  learn: "Learns where to back off after an incident, then tests faster speeds one corner at a time.",
+  tune: "Searches the settings you’ve selected and ranks completed laps by time.",
+};
+
 function valueLabel(key: DriverTuningKey, value: number) {
   if (key === "gripUse") return `${Math.round(value * 100)}%`;
   return `${Number(value.toFixed(2))}${key === "brakingPreviewM" ? " m" : " s"}`;
@@ -50,13 +59,13 @@ function outcomeLabel(trial: DriverTrialSummary) {
 }
 
 export function DriverLab({
-  driver, roster, cornerMemory, onSelectDriver, onCreateDriver, onRenameDriver, onClearMemory, onUseTrial,
+  driver, roster, cornerMemory, lineStrategy, onLineChange, onSelectDriver, onCreateDriver, onRenameDriver, onClearMemory, onUseTrial,
   settings, defaults, onChange, onTrain, onTest, onReset, onCancel,
   training, testing, progress, trials, best,
 }: DriverLabProps) {
   const [adjustable, setAdjustable] = useState<DriverTuningKey[]>(["gripUse", "brakingPreviewM", "steeringPreviewS"]);
   const [budget, setBudget] = useState(16);
-  const [mode, setMode] = useState<"tune" | "learn">("learn");
+  const [mode, setMode] = useState<DriverTrainingMode>("learn");
   const [name, setName] = useState(driver.name);
   const busy = training || testing;
   const completedLaps = trials.filter((trial) => trial.completedLap).length;
@@ -74,12 +83,12 @@ export function DriverLab({
     return (
       <li key={attempt}>
         <span>{attempt}. {outcomeLabel(trial)}{trial.incident?.cornerName ? ` · ${trial.incident.cornerName}` : ""}</span>
-        <small>{valueLabel("gripUse", trial.settings.gripUse)} grip · {valueLabel("brakingPreviewM", trial.settings.brakingPreviewM)} brake · {valueLabel("steeringPreviewS", trial.settings.steeringPreviewS)} steer</small>
+        <small>{LINE_STRATEGIES[trial.lineStrategy]}{trial.lineStrategy !== trial.effectiveLineStrategy && ` · ${LINE_STRATEGIES[trial.effectiveLineStrategy].toLowerCase()} fallback`} · {valueLabel("gripUse", trial.settings.gripUse)} grip · {valueLabel("brakingPreviewM", trial.settings.brakingPreviewM)} brake · {valueLabel("steeringPreviewS", trial.settings.steeringPreviewS)} steer</small>
         {trial.learningEvent && <small className="driver-learning-event">Next adjustment · {trial.learningEvent.cornerName} · {Math.round(trial.learningEvent.speedScale * 100)}% pace setting</small>}
         <div className="driver-actions">
           <button type="button" className="driver-value-reset" onClick={() => onUseTrial(trial)} disabled={busy} aria-label={`Use settings from attempt ${attempt}`}>Try this driver</button>
           {trial.outcome === "off_track" && trial.learningEvent && <button type="button" className="driver-value-reset"
-            onClick={() => onUseTrial({ settings: trial.settings, cornerMemory: trial.learnedCornerMemory })}
+            onClick={() => onUseTrial({ settings: trial.settings, cornerMemory: trial.learnedCornerMemory, lineStrategy: trial.lineStrategy })}
             disabled={busy} aria-label={`Use correction from attempt ${attempt}`}>Use correction</button>}
         </div>
       </li>
@@ -92,7 +101,7 @@ export function DriverLab({
         <div>
           <h2 id="driver-lab-title">Driver <em>Lab.</em></h2>
         </div>
-        <button className="driver-reset" type="button" onClick={onReset} disabled={busy}>Reset settings</button>
+        <button className="driver-reset" type="button" onClick={onReset} disabled={busy}>Reset grip and previews</button>
       </header>
       <div className="driver-roster">
         <label>Saved driver
@@ -109,7 +118,17 @@ export function DriverLab({
         </div>
         {duplicateName && <p role="status">Choose a different driver name.</p>}
       </div>
-      <p className="driver-lab-intro">Your driver’s settings travel across cars and tracks. Learned corner speeds are saved for this car and track.</p>
+      <p className="driver-lab-intro">Driver settings travel across cars and tracks. Learned corner speeds are saved separately for each car, track, and line.</p>
+      <div className="driver-line-choice">
+        <label>Racing line
+          <select value={lineStrategy} onChange={(event) => {
+            if (isLineStrategy(event.target.value)) onLineChange(event.target.value);
+          }} disabled={busy}>
+            {Object.entries(LINE_STRATEGIES).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          </select>
+        </label>
+        <p>Wide entry uses more of the track approaching a turn. Late apex turns in later to straighten the exit.</p>
+      </div>
       <div className="driver-tunings">
         {settingInfo.map(({ key, label, description }) => (
           <div className="driver-tuning" key={key}>
@@ -131,7 +150,7 @@ export function DriverLab({
         ))}
       </div>
       {cornerMemory.length > 0 && <details className="driver-memory">
-        <summary>{cornerMemory.length} learned {cornerMemory.length === 1 ? "corner" : "corners"} for this car and track</summary>
+        <summary>{cornerMemory.length} learned {cornerMemory.length === 1 ? "corner" : "corners"} for this car, track, and line</summary>
         <ul>{cornerMemory.map((margin) =>
           <li key={margin.cornerId}>{margin.cornerName} · {Math.round(margin.speedScale * 100)}% pace setting</li>,
         )}</ul>
@@ -139,28 +158,27 @@ export function DriverLab({
       </details>}
       <div className="driver-train-controls">
         <label>Training mode
-          <select value={mode} onChange={(event) => setMode(event.target.value === "tune" ? "tune" : "learn")} disabled={busy}>
+          <select value={mode} onChange={(event) => setMode(event.target.value as DriverTrainingMode)} disabled={busy}>
+            <option value="line">Search racing lines</option>
             <option value="learn">Learn corners</option>
             <option value="tune">Tune driver settings</option>
           </select>
         </label>
-        <label>Training laps
+        {mode !== "line" && <label>Training laps
           <select value={budget} onChange={(event) => setBudget(Number(event.target.value))} disabled={busy}>
             {[8, 16, 24].map((count) => <option key={count} value={count}>Up to {count} attempts</option>)}
           </select>
-        </label>
+        </label>}
         <div className="driver-actions">
           <button className="driver-test" type="button" onClick={onTest} disabled={busy}>Test driver</button>
           {training
             ? <button className="driver-train cancel" type="button" onClick={onCancel}>Stop training</button>
-            : <button className="driver-train" type="button" onClick={() => onTrain({ mode, settings, adjustable, budget })}
-              disabled={busy || (mode === "tune" && adjustable.length === 0)}>Train driver</button>}
+            : <button className="driver-train" type="button" onClick={() => onTrain({ mode, settings, adjustable, budget: mode === "line" ? Object.keys(LINE_STRATEGIES).length : budget })}
+              disabled={busy || (mode === "tune" && adjustable.length === 0)}>{mode === "line" ? "Compare lines" : "Train driver"}</button>}
           {testing && <button className="driver-train cancel" type="button" onClick={onCancel}>Stop test</button>}
         </div>
       </div>
-      <p className="driver-mode-help">{mode === "learn"
-        ? "Learns where to back off after an incident, then tests faster speeds one corner at a time."
-        : "Searches the settings you’ve selected and ranks completed laps by time."}</p>
+      <p className="driver-mode-help">{trainingHelp[mode]}</p>
       {training && progress && <div className="driver-progress" role="status">
         <span>{`Training attempt ${Math.min(progress.completed + 1, progress.total)} of ${progress.total}`}</span>
         <progress aria-label="Driver training progress" max={progress.total} value={progress.completed} />
@@ -178,7 +196,7 @@ export function DriverLab({
         </details>}
       </div>}
       {best && <div className="driver-best">
-        <p><strong>{completedLaps ? "Best trained driver" : "Furthest attempt"}</strong> {valueLabel("gripUse", best.settings.gripUse)} tyre use · {best.settings.brakingPreviewM} m brake · {best.settings.steeringPreviewS.toFixed(2)} s steer{best.cornerMemory.length > 0 ? ` · ${best.cornerMemory.length} learned corners` : ""}</p>
+        <p><strong>{completedLaps ? "Best tested driver" : "Furthest attempt"}</strong> {LINE_STRATEGIES[best.lineStrategy]} · {valueLabel("gripUse", best.settings.gripUse)} tyre use · {best.settings.brakingPreviewM} m brake · {best.settings.steeringPreviewS.toFixed(2)} s steer{best.cornerMemory.length > 0 ? ` · ${best.cornerMemory.length} learned corners` : ""}</p>
         <button type="button" onClick={() => onUseTrial(best)} disabled={busy}>Use best driver</button>
       </div>}
     </section>
