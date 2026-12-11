@@ -1,0 +1,65 @@
+.circuit-panel > .panel-heading { flex-wrap: wrap; }
+.circuit-panel .panel-meta { margin-right: auto; }
+.replay-switch, .theatre [role=group] { display: inline-flex; border: 1px solid var(--ink); }
+.replay-switch button, .theatre button, .shot-choices select {
+  background: transparent; color: inherit; padding: 8px 11px; font: 600 12px var(--mono);
+  border: 0; cursor: pointer; white-space: nowrap;
+}
+.replay-switch button:hover, .theatre button:hover { background: #d6ccbb; }
+.replay-switch button[aria-pressed=true], .theatre button[aria-pressed=true] { color: var(--paper); background: var(--ink); }
+.replay-switch button:last-child[aria-pressed=true] { background: var(--red-dark); }
+.in-theatre { display: grid; grid-template-columns: minmax(0,2.2fr) minmax(300px,1fr); grid-template-rows: auto auto 1fr; }
+.in-theatre .replay-grid { display: contents; }
+.in-theatre .circuit-panel { grid-area: 1/1; }
+.in-theatre .transport { grid-area: 2/1; grid-template-columns: minmax(0,1fr) auto; gap: 11px; }
+.in-theatre .timeline { grid-column: 1/-1; grid-row: 1; }
+.in-theatre .telemetry-panel { grid-area: 1/2/4/3; }
+.theatre { font: 600 12px var(--mono); }
+.shot-choices, .shot-caption { display: flex; gap: 10px 16px; align-items: center; flex-wrap: wrap; padding: 10px 14px; }
+.shot-choices label, .shot-key { display: flex; gap: 7px; align-items: center; }
+.shot-choices select { border: 1px solid var(--ink); padding: 6px; }
+.shot-choices input { accent-color: var(--red-dark); margin: 0; }
+.shot-window { position: relative; height: clamp(360px,36vw,580px); overflow: hidden; background: #14181c; color: white; }
+.shot-window canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.orbit-camera { cursor: grab; touch-action: pan-y; }
+.orbit-camera:active { cursor: grabbing; }
+.shot-timing, .shot-location, .shot-zoom, .shot-speed, .shot-loading {
+  position: absolute; background: #10141be0; padding: 9px 12px; pointer-events: none;
+}
+.shot-timing { left: 14px; top: 14px; display: grid; gap: 4px; border-left: 4px solid #ff4030; }
+.shot-timing span:first-child { font-size: 18px; }
+.shot-location { right: 14px; top: 14px; width: min(27%,155px); height: 22%; padding: 5px; }
+.shot-speed { left: 14px; bottom: 14px; min-width: 138px; }
+.shot-speed strong { font: italic 800 30px/1 var(--mono); }
+.shot-speed b { float: right; font-size: 16px; margin: 6px 0 0 10px; }
+.shot-speed div { height: 5px; margin-top: 5px; background: #ffffff38; }
+.shot-speed i { display: block; height: 100%; background: #35edaa; }
+.shot-speed div:last-child i { background: #ff3727; }
+.shot-loading { left: 50%; top: 50%; transform: translate(-50%,-50%); }
+.shot-zoom { bottom: 14px; right: 14px; padding: 0; pointer-events: auto; }
+.shot-zoom button { font-size: 16px; min-width: 36px; }
+.shot-zoom button:last-child { font-size: 12px; }
+.shot-zoom button:hover { background: #ffffff30; }
+.shot-caption { background: var(--ink); color: var(--paper); }
+.shot-caption [role=group] { border-color: #ffffff70; }
+.shot-caption button:hover { background: #ffffff20; }
+.shot-caption button[aria-pressed=true] { background: #ad2115; }
+.shot-caption button:last-child[aria-pressed=true] { background: #19669c; }
+.shot-caption > span:last-child { margin-left: auto; color: #cdc6ba; }
+.shot-key span::before { content: ""; display: inline-block; width: 13px; height: 4px; margin: 0 5px 3px 0; background: #35edaa; }
+.shot-key span:nth-child(2)::before { background: #ff3727; }
+.shot-key span:last-child::before { background: #ffdc75; }
+@media (max-width: 850px) {
+  .in-theatre { grid-template-columns: minmax(0,1fr); grid-template-rows: auto auto auto; }
+  .in-theatre .telemetry-panel { grid-area: 3/1; }
+}
+@media (max-width: 600px) {
+  .circuit-panel .panel-meta { display: none; }
+  .shot-window { height: 335px; }
+  .shot-choices, .shot-caption { padding: 8px; gap: 8px; font-size: 11px; }
+  .theatre button, .replay-switch button { padding-inline: 7px; font-size: 11px; }
+  .shot-speed, .shot-timing { left: 8px; padding: 7px; }
+  .shot-speed { min-width: 111px; }
+  .shot-speed strong { font-size: 23px; }
+  .shot-zoom, .shot-location { right: 8px; }
+}

@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { usePlayback } from "./usePlayback";
+import { ReplayTheatre } from "./ReplayTheatre";
 import { RacingLineMap } from "./RacingLineMap";
 import { formatLapTime, formatSpeed } from "./speed";
 import { deltaAtSharedDistance, firstPassages, passageTime } from "./lapDelta";
@@ -175,7 +176,11 @@ function TransportIcon({ kind }: { kind: "rewind" | "stop" | "play" | "pause" })
 export function ReplayPlayer({ replay, run, comparison, compact = false }: {
   replay: Replay; run: Run; comparison?: Run; compact?: boolean;
 }) {
-  const [rate, setRate] = useState(10);
+  const [mapRate, setMapRate] = useState(10);
+  const [theatreRate, setTheatreRate] = useState(1);
+  const [theatre, setTheatre] = useState(false);
+  const rate = theatre ? theatreRate : mapRate;
+  const setRate = theatre ? setTheatreRate : setMapRate;
   const [focus, setFocus] = useState<"a" | "b">(comparison?.outcome === "off_track" ? "b" : "a");
   const [matchDistance, setMatchDistance] = useState(false);
   const primaryDuration = run.frames.at(-1)![0];
@@ -202,21 +207,28 @@ export function ReplayPlayer({ replay, run, comparison, compact = false }: {
   const holdingCap = atCap && activeRun.setupLabel && frame[5] > 0;
   const playingLabel = playing ? "Pause" : "Play";
   return (
-    <section className="workbench" aria-label="Replay player">
+    <section className={theatre ? "workbench in-theatre" : "workbench"} aria-label="Replay player">
       <div className="replay-grid">
         <section className="circuit-panel">
           <div className="panel-heading">
             <h2>{replay.name}</h2>
             <span className="panel-meta">{(replay.lengthM / 1000).toFixed(3)} km</span>
+            <div className="replay-switch" role="group" aria-label="Replay view">
+              <button type="button" aria-pressed={!theatre} onClick={() => setTheatre(false)}>2D map</button>
+              <button type="button" aria-pressed={theatre} onClick={() => setTheatre(true)}>3D replay</button>
+            </div>
           </div>
-          <RacingLineMap replay={replay} run={run} frame={primaryFrame} otherRun={comparison} otherFrame={comparisonFrame}
+          {theatre ? <ReplayTheatre replay={replay} run={run} comparison={comparison}
+            primary={primaryFrame} secondary={comparisonFrame} focus={focus} delta={lapDelta}
+            match={matchDistance} onMatch={setMatchDistance} onFocus={setFocus} onExit={() => setTheatre(false)} />
+            : <RacingLineMap replay={replay} run={run} frame={primaryFrame} otherRun={comparison} otherFrame={comparisonFrame}
             focus={focus} lapDelta={lapDelta} matchDistance={matchDistance} onMatchDistance={setMatchDistance}
             onSeek={(nextTime, source) => {
               pause();
               seek(matchDistance && source === "b" && passages && comparison
                 ? passageTime(passages[0], getFrame(comparison.frames, replay.dt, nextTime)[7])
                 : nextTime);
-            }} />
+            }} />}
         </section>
         <section className="telemetry-panel" aria-label="Vehicle telemetry">
           <div className="panel-heading"><h2>Vehicle <em>Telemetry</em></h2></div>
@@ -282,7 +294,7 @@ export function ReplayPlayer({ replay, run, comparison, compact = false }: {
         </div>
         <label className="rate">Playback
           <select value={rate} onChange={(event) => setRate(Number(event.target.value))}>
-            {[1, 2, 5, 10, 20].map((speed) => <option key={speed} value={speed}>{speed}×</option>)}
+            {[0.25, 0.5, 1, 2, 5, 10, 20].map((speed) => <option key={speed} value={speed}>{speed}×</option>)}
           </select>
         </label>
       </div>

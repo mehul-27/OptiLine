@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test": "node --experimental-strip-types --test tests/sandbox.test.mjs tests/lapDelta.test.mjs tests/racingLine.test.mjs tests/adaptiveCurvature.test.mjs tests/wheelPlanner.test.mjs tests/adaptiveSimulation.test.mjs tests/circuitFixture.test.mjs tests/calendar.test.mjs",
+    "test": "node --experimental-strip-types --test tests/sandbox.test.mjs tests/lapDelta.test.mjs tests/racingLine.test.mjs tests/adaptiveCurvature.test.mjs tests/wheelPlanner.test.mjs tests/adaptiveSimulation.test.mjs tests/circuitFixture.test.mjs tests/calendar.test.mjs tests/replay3d.test.mjs",
     "circuits:check": "node --experimental-strip-types circuitChecks.mjs",
     "circuits:outlines": "node --experimental-strip-types circuitChecks.mjs --outlines",
     "compare:planners": "node --experimental-strip-types comparePlanners.mjs",
@@ -14,11 +14,13 @@
   },
   "dependencies": {
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "three": "^0.187.0"
   },
   "devDependencies": {
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.187.0",
     "typescript": "^7.0.2",
     "vite": "^8.4.2"
   }

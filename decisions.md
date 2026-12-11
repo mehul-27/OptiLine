@@ -265,3 +265,10 @@ The Silverstone RB19 preset spent 39.8 s at ≥5% braking versus 24.8 s previous
 - **Follow local track progress through crossings.** Project within neighbouring segments and check the driven branch every 0.5 m or less. This keeps Suzuka’s bridge from switching the car onto another section of road.
 - **Preview before running.** A searchable gallery, round navigation, shareable circuit links and illustrated car buttons make it easier to switch sessions. Precompute outlines so opening the picker does not load 27 complete simulations.
 - **Test every venue with both presets.** Both cars completed all 23 rounds plus four extra courses on the centreline. The smoke test checks completion and distance, while separate tests cover bridge continuity and gallery consistency.
+
+## 2026-12-12 — Interactive 3D replay
+
+- **Reuse lap frames and circuit edges.** Chase, trackside and drone views share the 2D timeline and telemetry. Derive camera cuts from distance so seeking is repeatable.
+- **Load Three.js on demand.** Keep the 2D map as the default and fallback for devices without WebGL 2. Start 3D at real time and offer slow motion for corner analysis.
+- **Show the selected driver's inputs on the road.** Switch to both driver lines for trajectory comparisons. Hide the second model during overlap to keep the focused car readable.
+- **Use stylized models and scenery.** Build the Miata, RB19 and surroundings in code. The flat circuit, decorative kerbs and scenery do not change physics or represent surveyed elevations.
